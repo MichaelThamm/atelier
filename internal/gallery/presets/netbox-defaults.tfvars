@@ -1,7 +1,6 @@
-# NetBox, Redis, S3, and the optional SSO integrator at the module's own defaults.
+# NetBox, Valkey, S3, and the optional SSO integrator at the module's own defaults.
 
 netbox_k8s                    = {}
-redis_k8s                     = {}
 s3                            = {}
 oauth_external_idp_integrator = {}
 
