@@ -32,7 +32,7 @@
     "module": "https://github.com/charmarr/charmarr",
     "subdir": "terraform/charmarr",
     "ref": "8af176a985ccdea50a19668c19b9e5b4e9ef2419",
-    "requires": ["model", "vpn_provider", "cluster_cidrs", "storage_backend=storage-class"]
+    "requires": ["vpn_provider", "cluster_cidrs", "storage_backend=storage-class"]
   },
   {
     "name": "charmarr-plus",
@@ -40,7 +40,7 @@
     "module": "https://github.com/charmarr/charmarr",
     "subdir": "terraform/charmarr-plus",
     "ref": "8af176a985ccdea50a19668c19b9e5b4e9ef2419",
-    "requires": ["model", "vpn_provider", "cluster_cidrs", "storage_backend=storage-class"]
+    "requires": ["vpn_provider", "cluster_cidrs", "storage_backend=storage-class"]
   },
   {
     "name": "charmed-spark",
