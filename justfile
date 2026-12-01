@@ -124,7 +124,9 @@ gallery-check: build-bin
       # the second token after stripping the leading `atelier`.
       name="$(awk '{print $2}' <<< "${line#atelier }")"
       scratch="$(mktemp -d)"
-      if ! (
+      # `set -e` is ignored inside an `if` condition; test the body's status.
+      set +e
+      ( set -e
         cd "$scratch"
         # Publish the gallery's presets as a walk-up atelier.presets/ so the
         # entry's --var-file resolves the way it does for a user who copied it,
@@ -194,9 +196,10 @@ gallery-check: build-bin
             exit 1
           fi
         done <<< "$pins"
-      ); then
-        fail=1
-      fi
+      )
+      status=$?
+      set -e
+      [ "$status" -eq 0 ] || fail=1
       rm -rf "$scratch"
     done <<< "$scan"
     exit "$fail"
