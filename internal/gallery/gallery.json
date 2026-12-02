@@ -13,7 +13,7 @@
     "description": "Authentik for Kubernetes: an identity provider fronting the Identity Platform's login UI, wired to PostgreSQL and Traefik through cross-model offers.",
     "module": "https://github.com/canonical/authentik-server-operator",
     "subdir": "terraform/solution",
-    "ref": "6eb3ce48782655a3eac92f21b8707bdd45b0ab2b",
+    "ref": "0cb9162b68b41f03e8bcf50964d3b13275ca6b16",
     "block": "authentik",
     "requires": ["model", "postgresql_offer_url", "traefik_route_offer_url"]
   },
@@ -22,7 +22,7 @@
     "description": "bingo: a small pastebin app, deployed with the dependency charms it needs.",
     "module": "https://github.com/canonical/bingo",
     "subdir": "terraform/product",
-    "ref": "0e8614763bd05b44f4dff82f5a9639da7d3142ce",
+    "ref": "e2b405bc5a8abe6b42bcab4353f54575c2a38033",
     "block": "bingo",
     "requires": ["model_uuid"]
   },
@@ -31,7 +31,7 @@
     "description": "Charmarr: self-hosted media automation on Kubernetes — VPN, download clients, indexers, and media managers.",
     "module": "https://github.com/charmarr/charmarr",
     "subdir": "terraform/charmarr",
-    "ref": "8af176a985ccdea50a19668c19b9e5b4e9ef2419",
+    "ref": "8fe928d6b13748bd1c0984202467bd4bf12ad248",
     "requires": ["vpn_provider", "cluster_cidrs", "storage_backend=storage-class"]
   },
   {
@@ -39,7 +39,7 @@
     "description": "Charmarr with the HD, UHD, and Anime variants of the Radarr and Sonarr managers.",
     "module": "https://github.com/charmarr/charmarr",
     "subdir": "terraform/charmarr-plus",
-    "ref": "8af176a985ccdea50a19668c19b9e5b4e9ef2419",
+    "ref": "8fe928d6b13748bd1c0984202467bd4bf12ad248",
     "requires": ["vpn_provider", "cluster_cidrs", "storage_backend=storage-class"]
   },
   {
@@ -47,7 +47,7 @@
     "description": "Charmed Spark on Kubernetes, sized for a dev controller. The product module creates its own Juju model.",
     "module": "https://github.com/canonical/spark-k8s-bundle",
     "subdir": "terraform/products/charmed-spark",
-    "ref": "7d0cafca2f8819ad81feb9acd526a0cd4809dbbe",
+    "ref": "bab2d0560d47596e7ea686dc2b6a5a5a6f9cf2b9",
     "available_presets": ["spark-single-unit"]
   },
   {
@@ -55,7 +55,7 @@
     "description": "The full Canonical Observability Stack: logging, metrics, and tracing, plus a catalogue and dashboard.",
     "module": "https://github.com/canonical/observability-stack",
     "subdir": "terraform/cos",
-    "ref": "01a0be5d2c5b882ea7c674a866f3b6b765ce687f",
+    "ref": "bdbf28e98807e30d81224e968d24c77b083b99f1",
     "presets": ["cos-grafana-single-unit"],
     "available_presets": ["cos-single-unit", "cos-no-ingress"],
     "requires": ["s3_access_key", "s3_secret_key", "s3_endpoint"]
@@ -65,7 +65,7 @@
     "description": "COS Lite: the lightest Canonical Observability Stack — metrics, logs, dashboards, and alerts.",
     "module": "https://github.com/canonical/observability-stack",
     "subdir": "terraform/cos-lite",
-    "ref": "01a0be5d2c5b882ea7c674a866f3b6b765ce687f",
+    "ref": "bdbf28e98807e30d81224e968d24c77b083b99f1",
     "available_presets": ["cos-lite-no-ingress"]
   },
   {
@@ -73,7 +73,7 @@
     "description": "DataHub for Kubernetes: the metadata platform with its Postgres, Kafka, OpenSearch, and two TLS ingresses.",
     "module": "https://github.com/canonical/datahub-k8s-operator",
     "subdir": "terraform/product",
-    "ref": "d46d2b3ce91e0b6cd231424afdc0222c7cb0ff4b",
+    "ref": "929c3144a7d28f1842ac2b4dfc5e1d343de7bea1",
     "block": "datahub",
     "requires": ["k8s_model_uuid"]
   },
@@ -82,7 +82,7 @@
     "description": "Self-hosted GitHub Actions runners on Kubernetes, sharing one image-builder charm.",
     "module": "https://github.com/canonical/github-runner-operator",
     "subdir": "terraform/product",
-    "ref": "24801f1ffe753f0e3f4d1914ee8f40923bd736d7",
+    "ref": "7b0a13f6ca96129c78db967b7b02222e1c36266b",
     "block": "github_runner",
     "presets": ["github-runner-defaults"],
     "requires": ["model"]
@@ -92,7 +92,7 @@
     "description": "Google Kubernetes Engine: a managed Kubernetes cluster on Google Cloud, from Google's Terraform module.",
     "module": "https://github.com/terraform-google-modules/terraform-google-kubernetes-engine",
     "subdir": ".",
-    "ref": "945d9aacad1bdd8ed6b5a239d4e13f3f224b0648",
+    "ref": "5b11fc68e2c1708928cd2abc05c12ba65a6c4026",
     "block": "gke",
     "requires": ["project_id", "name", "network", "subnetwork", "ip_range_pods"]
   },
@@ -101,7 +101,7 @@
     "description": "HAProxy product deployment protecting one hostname.",
     "module": "https://github.com/canonical/haproxy-operator",
     "subdir": "terraform/product",
-    "ref": "bb02a48aefbae384a12cc98bf00e12bea9494450",
+    "ref": "037d1219a7134ac8fc48ba432c5940d3dcc73c21",
     "block": "haproxy",
     "requires": ["protected_hostnames_configuration=[]"]
   },
@@ -127,7 +127,7 @@
     "description": "Indico for Kubernetes: open-source event organisation, archival, and collaboration.",
     "module": "https://github.com/canonical/indico-operator",
     "subdir": "terraform/product",
-    "ref": "21426b7a3a08c62d3c2d60faf0084d78a9401c4e",
+    "ref": "b573c36d195e5b17b1621f718c9cfc705aa4bc05",
     "block": "indico"
   },
   {
@@ -135,7 +135,7 @@
     "description": "Charmed Kubeflow on Kubernetes: the ML platform with Istio, Katib, KFP, KServe, MLflow, and Feast.",
     "module": "https://github.com/canonical/charmed-kubeflow-solutions",
     "subdir": "terraform/products/kubeflow",
-    "ref": "dd86937e32fda83b396aa2f5fb0645e6b32aa473",
+    "ref": "b4183658944680140743b5657871c3ff9b8b3465",
     "block": "kubeflow"
   },
   {
@@ -143,7 +143,7 @@
     "description": "Charmed Kubeflow with the Canonical Identity Platform deployed into its own model.",
     "module": "https://github.com/canonical/charmed-kubeflow-solutions",
     "subdir": "terraform/products/iam",
-    "ref": "dd86937e32fda83b396aa2f5fb0645e6b32aa473",
+    "ref": "b4183658944680140743b5657871c3ff9b8b3465",
     "block": "kubeflow_iam"
   },
   {
@@ -151,7 +151,7 @@
     "description": "Loki for Kubernetes: a horizontally scalable, multi-tenant log aggregation system.",
     "module": "https://github.com/canonical/loki-operators",
     "subdir": "terraform",
-    "ref": "93d4c96de3c2f00d51fda4efc15594c4ab15d127",
+    "ref": "17937e8cf9058bafa7d7db9e1669f418eb8ec8b4",
     "requires": ["channel=dev/edge", "model_uuid", "s3_access_key", "s3_secret_key", "s3_endpoint"]
   },
   {
@@ -159,7 +159,7 @@
     "description": "Mimir for Kubernetes: horizontally scalable, long-term Prometheus-compatible metrics storage.",
     "module": "https://github.com/canonical/mimir-operators",
     "subdir": "terraform",
-    "ref": "c1f8d85246957304c56a2254fcdb9aa90ffee2a7",
+    "ref": "0a1470fd9cd09d70778faa5b4bf9525638a1a978",
     "requires": ["channel=dev/edge", "model_uuid", "s3_access_key", "s3_secret_key", "s3_endpoint"]
   },
   {
@@ -167,7 +167,7 @@
     "description": "NetBox for Kubernetes: infrastructure asset management (DCIM and IPAM), with Redis, S3, and optional SSO.",
     "module": "https://github.com/canonical/netbox-k8s-operator",
     "subdir": "terraform/product",
-    "ref": "dffae5d4a0483325bb33ae4234c497511372c584",
+    "ref": "014b2e9d820a87446f99f6e91ffd2b6be5a4b07b",
     "block": "netbox",
     "presets": ["netbox-defaults"],
     "requires": ["model_uuid"]
@@ -185,7 +185,7 @@
     "description": "A SAML integrator on Kubernetes, for signing in to a product with an external identity provider.",
     "module": "https://github.com/canonical/saml-integrator-operator",
     "subdir": "terraform/product",
-    "ref": "bd3ae10ea840e0872de37a312dec56f433ac689e",
+    "ref": "bdf21c9fc21c2132c64e87678616120f2b059adb",
     "block": "saml_integrator",
     "presets": ["saml-integrator-defaults"],
     "requires": ["model_uuid"]
@@ -195,7 +195,7 @@
     "description": "Apache Superset on Kubernetes: BI with Postgres, Redis, a TLS ingress, and optional SSO.",
     "module": "https://github.com/canonical/superset-k8s-operator",
     "subdir": "terraform/product",
-    "ref": "0067cdec8c68911d934f03e4620e3049d7268079",
+    "ref": "5bbb741df2a6b9478f2c6de3a57316e5c916987b",
     "block": "superset",
     "requires": ["model_uuid"]
   },
@@ -204,7 +204,7 @@
     "description": "Tempo for Kubernetes: a high-volume, minimal-dependency distributed tracing backend.",
     "module": "https://github.com/canonical/tempo-operators",
     "subdir": "terraform",
-    "ref": "9707900a234594bb5804a5f9d5e42973344d9ed3",
+    "ref": "6e02ea215904392f77e18038c3beb3bb94e0f704",
     "requires": ["channel=dev/edge", "model_uuid", "s3_access_key", "s3_secret_key", "s3_endpoint"]
   },
   {
@@ -212,7 +212,7 @@
     "description": "Trino on Kubernetes: distributed SQL with a Traefik ingress and optional OAuth. The product owns and creates the Juju model it deploys into.",
     "module": "https://github.com/canonical/trino-k8s-operator",
     "subdir": "terraform/product",
-    "ref": "6cef3da0827d8b1098d7e468db0bf7d0288b75aa",
+    "ref": "2e4c3857b9becbdcf03d048f5ffd8d1b480279a5",
     "block": "trino",
     "presets": ["trino-defaults"],
     "requires": ["logging_config=all", "model_name", "risk=edge"]
