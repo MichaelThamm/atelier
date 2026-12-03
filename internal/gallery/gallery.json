@@ -55,7 +55,7 @@
     "description": "The full Canonical Observability Stack: logging, metrics, and tracing, plus a catalogue and dashboard.",
     "module": "https://github.com/canonical/observability-stack",
     "subdir": "terraform/cos",
-    "ref": "01a0be5d2c5b882ea7c674a866f3b6b765ce687f",
+    "ref": "be46bd2fe4a4c175bbda8a9d18d9ece4c2aded55",
     "presets": ["cos-grafana-single-unit"],
     "available_presets": ["cos-single-unit", "cos-no-ingress"],
     "requires": ["s3_access_key", "s3_secret_key", "s3_endpoint"]

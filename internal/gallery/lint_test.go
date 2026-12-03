@@ -9,7 +9,8 @@ func TestPresetKeys(t *testing.T) {
 	}
 	want := []string{
 		"alertmanager", "grafana", "loki_coordinator", "loki_worker",
-		"mimir_coordinator", "mimir_worker", "tempo_coordinator", "tempo_worker",
+		"mimir_coordinator", "mimir_worker", "opentelemetry_collector",
+		"tempo_coordinator", "tempo_worker", "traefik",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("PresetKeys = %v, want %d keys", got, len(want))
