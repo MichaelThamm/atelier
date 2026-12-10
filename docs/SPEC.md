@@ -432,12 +432,12 @@ adding modules:
   entry's module, ref, block, and preset; an explicit flag still wins.
 - Applies any `--var-file` values (a local path, a walk-up `atelier.presets/`
   bundle, or a name committed to the module repo), then any `--var` overrides,
-  and writes them to the wrapper. `--var` wins over `--var-file`. For an
-  object/map value the override *deep-merges* key-by-key into whatever is
-  already set, so leaving a field out of `--var` preserves the value from the
-  file rather than dropping it: `--var-file no-ingress --var
-  'ingress={alertmanager=true}'` disables ingress except Alertmanager. Scalars
-  and lists replace wholesale.
+  and writes them to the wrapper. `--var` wins over `--var-file`. A `--var`
+  replaces the variable's whole value, including object and map values: keys it
+  omits are dropped, not kept from the file. An omitted key of an object
+  variable takes the module's default, so `--var-file no-ingress --var
+  'ingress={alertmanager=true}'` turns on every ingress whose default is `true`.
+  To disable all but Alertmanager, name every key.
 - Runs the target-directory preflight (§6.5) before writing anything.
 - Refuses to add a module the wrapper already references at the same ref (§6.7).
 - Does **not** run `terraform init` or `terraform apply`, then launches the TUI
@@ -698,8 +698,9 @@ exactly like any other `--var-file`.
   presets are named on stderr.
 - `--var <K=V>` sets a single module input directly (repeatable). It is applied
   after every `--var-file`, so it wins, and accepts an HCL expression for
-  structured values (e.g. `--var 'ingress={alertmanager=false}'`). An
-  object/map value deep-merges over the same variable's current value. A name
+  structured values. An object/map value replaces the variable's current value
+  whole, so omitted keys fall back to their defaults (e.g. `--var
+  'ingress={alertmanager=false}'` leaves the other ingress keys at `true`). A name
   the module does not declare, or a value that does not fit the declared type,
   is reported as a warning and skipped — `--var` is explicit input, so a typo is
   never applied silently.
@@ -807,10 +808,10 @@ So the three cases that matter:
 - **A different `--ref` re-points the block** rather than appending a second one.
   Inputs the new revision still declares are carried over, ones it dropped are
   removed, and ones it adds are reported.
-- **A `--var` merges into the block's current values.** Every input the flags do
-  not mention keeps the value it had. The freshly cloned module carries
-  *defaults*, so an apply that did not read the block back would revert
-  everything the user configured.
+- **A `--var` sets the inputs it names.** Every input the flags do not mention
+  keeps the value it had, and an object or map value it names replaces the old
+  one whole (§6.2). The freshly cloned module carries *defaults*, so an apply
+  that did not read the block back would revert everything the user configured.
 
 Carrying the block's current declaration onto the newly cloned schema is what
 makes the third case safe. It is read against the new schema, so a value arrives

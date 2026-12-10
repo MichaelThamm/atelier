@@ -74,6 +74,7 @@ Format follows the Michael Nygard template, lightly extended.
 | 0065 | [Shallow git module clones by default](0065-shallow-git-clones-by-default.md) | Accepted |
 | 0066 | [Share one Terraform provider plugin cache](0066-shared-provider-plugin-cache.md) | Accepted |
 | 0067 | [A live deployment exports as a module wrapper, never flat configuration](0067-no-flat-live-export.md) | Accepted |
+| 0068 | [`--var` replaces object and map values](0068-var-replaces-object-values.md) | Accepted |
 
 ## Conventions
 

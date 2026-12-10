@@ -156,49 +156,76 @@ func TestConvertStringToCty_InvalidHCL(t *testing.T) {
 
 // --- ApplyVarOverrides ---
 
-func TestApplyVarOverrides_ObjectMergesOverExisting(t *testing.T) {
-	v := mustVarT(t, "ingress", `object({alertmanager=optional(bool,true),loki=optional(bool,true),prometheus=optional(bool,true)})`, cty.NilVal, true)
-	s := seedState(t, v)
-	// A var-file set every key false...
+// An object --var replaces the whole value: keys the override omits are dropped,
+// and other variables are left alone.
+func TestApplyVarOverrides_ObjectReplacesWholesale(t *testing.T) {
+	ingress := mustVarT(t, "ingress", `object({alertmanager=optional(bool,true),loki=optional(bool,true),prometheus=optional(bool,true)})`, cty.NilVal, true)
+	replicas := mustVarT(t, "replicas", "number", cty.NumberIntVal(1), true)
+	s := seedState(t, ingress, replicas)
 	s.Values["ingress"] = cty.ObjectVal(map[string]cty.Value{
 		"alertmanager": cty.False,
 		"loki":         cty.False,
 		"prometheus":   cty.False,
 	})
-	// ...and --var turns one back on. The others must survive.
+	s.Values["replicas"] = cty.NumberIntVal(3)
 	ApplyVarOverrides(s, map[string]string{"ingress": "{alertmanager=true}"})
 
 	got := s.Values["ingress"].AsValueMap()
 	if got["alertmanager"] != cty.True {
 		t.Errorf("alertmanager = %v, want true", got["alertmanager"])
 	}
-	if got["loki"] != cty.False || got["prometheus"] != cty.False {
-		t.Errorf("unmentioned keys were lost: %v", got)
+	if _, ok := got["loki"]; ok {
+		t.Errorf("loki survived a replacing --var: %v", got)
+	}
+	if _, ok := got["prometheus"]; ok {
+		t.Errorf("prometheus survived a replacing --var: %v", got)
+	}
+	if s.Values["replicas"].AsBigFloat().String() != "3" {
+		t.Errorf("replicas = %v, want 3 (untouched)", s.Values["replicas"])
 	}
 }
 
-func TestApplyVarOverrides_ObjectDeepMerge(t *testing.T) {
-	v := mustVarT(t, "app", `object({units=optional(number,1),cfg=optional(object({a=optional(string,"x"),b=optional(string,"y")}))})`, cty.NilVal, true)
-	s := seedState(t, v)
-	s.Values["app"] = cty.ObjectVal(map[string]cty.Value{
-		"units": cty.NumberIntVal(3),
-		"cfg": cty.ObjectVal(map[string]cty.Value{
-			"a": cty.StringVal("x"),
-			"b": cty.StringVal("y"),
-		}),
+// A map of roles must drop roles the new value omits, in both directions. This
+// is the Mimir case: `all` cannot be combined with other roles.
+func TestApplyVarOverrides_MapReplacesOmittedKeysBothWays(t *testing.T) {
+	workers := mustVarT(t, "workers", `map(any)`, cty.NilVal, true)
+	emptyObj := cty.EmptyObjectVal
+	allRoles := cty.ObjectVal(map[string]cty.Value{"all": emptyObj})
+	splitRoles := cty.ObjectVal(map[string]cty.Value{
+		"backend": emptyObj,
+		"read":    emptyObj,
+		"write":   emptyObj,
 	})
-	ApplyVarOverrides(s, map[string]string{"app": `{cfg={a="z"}}`})
 
-	app := s.Values["app"].AsValueMap()
-	if app["units"].AsBigFloat().String() != "3" {
-		t.Errorf("units = %v, want 3 (untouched)", app["units"])
+	cases := []struct {
+		name    string
+		current cty.Value
+		flag    string
+		want    []string
+		dropped []string
+	}{
+		{"all to split", allRoles, "{ backend = {}, read = {}, write = {} }", []string{"backend", "read", "write"}, []string{"all"}},
+		{"split to all", splitRoles, "{ all = {} }", []string{"all"}, []string{"backend", "read", "write"}},
 	}
-	cfg := app["cfg"].AsValueMap()
-	if cfg["a"].AsString() != "z" {
-		t.Errorf("cfg.a = %v, want z", cfg["a"])
-	}
-	if cfg["b"].AsString() != "y" {
-		t.Errorf("cfg.b = %v, want y (nested merge)", cfg["b"])
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := seedState(t, workers)
+			s.Values["workers"] = tc.current
+			if warns := ApplyVarOverrides(s, map[string]string{"workers": tc.flag}); len(warns) != 0 {
+				t.Fatalf("unexpected warnings: %v", warns)
+			}
+			got := s.Values["workers"].AsValueMap()
+			for _, k := range tc.want {
+				if _, ok := got[k]; !ok {
+					t.Errorf("key %q missing from %v", k, got)
+				}
+			}
+			for _, k := range tc.dropped {
+				if _, ok := got[k]; ok {
+					t.Errorf("key %q should have been replaced away: %v", k, got)
+				}
+			}
+		})
 	}
 }
 
@@ -208,25 +235,6 @@ func TestApplyVarOverrides_ScalarReplaces(t *testing.T) {
 	ApplyVarOverrides(s, map[string]string{"internal_tls": "false"})
 	if s.Values["internal_tls"] != cty.False {
 		t.Errorf("internal_tls = %v, want false", s.Values["internal_tls"])
-	}
-}
-
-// cty's AsValueMap panics on null/unknown objects, so the merge guard must be
-// exercised: a null existing value is replaced, not merged into.
-func TestApplyVarOverrides_NullExistingValueReplacedNotMerged(t *testing.T) {
-	s := seedState(t, mustVarT(t, "ingress", `object({a=optional(bool,true)})`, cty.NilVal, true))
-	s.Values["ingress"] = cty.NullVal(cty.Object(map[string]cty.Type{"a": cty.Bool}))
-
-	warns := ApplyVarOverrides(s, map[string]string{"ingress": "{a=false}"})
-	if len(warns) != 0 {
-		t.Fatalf("unexpected warnings: %v", warns)
-	}
-	got := s.Values["ingress"]
-	if got.IsNull() {
-		t.Fatal("null value should have been replaced by the override")
-	}
-	if got.AsValueMap()["a"] != cty.False {
-		t.Errorf("a = %v, want false", got.AsValueMap()["a"])
 	}
 }
 
@@ -282,14 +290,6 @@ func TestApplyVarOverrides_WarningsSorted(t *testing.T) {
 		if warns[i-1] > warns[i] {
 			t.Errorf("warnings not sorted: %v", warns)
 		}
-	}
-}
-
-func TestMergeObjects_NonObjectOverrideWins(t *testing.T) {
-	base := cty.ObjectVal(map[string]cty.Value{"a": cty.True})
-	// A non-objectish override replaces wholesale rather than merging.
-	if got := mergeObjects(base, cty.NullVal(base.Type())); !got.IsNull() {
-		t.Errorf("merge with a null override = %v, want null", got)
 	}
 }
 

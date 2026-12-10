@@ -28,9 +28,9 @@ Concretely:
   state. `--dir` names the wrapper, so it need not be the CWD
   ([ADR-0044](adr/0044-dir-names-the-wrapper.md)).
 - **A re-runnable `atelier apply`.** Re-running the same command is idempotent, a
-  changed `--ref` re-points the block it finds, and a `--var` merges into that
-  block's existing values rather than reverting them to defaults
-  ([ADR-0050](adr/0050-tolerant-apply-converges.md)).
+  changed `--ref` re-points the block it finds, and `--var` updates the inputs
+  it names without reverting the rest to defaults
+  ([ADR-0050](adr/0050-tolerant-apply-converges.md), [ADR-0068](adr/0068-var-replaces-object-values.md)).
 - Two-pane TUI with type-appropriate widgets for `string`, `bool`, `number`,
   `object`, `map(string)`, `map(object)`, `list(string)`, `list(object)`,
   `set(...)`, and nullable scalars.
@@ -234,8 +234,9 @@ Two further reasons not to build it:
   convention is "consumer declares a URL variable, operator pastes the URL", and
   Atelier already carries that value across modules:
   `atelier apply cos-lite --dir stack`, then `atelier apply charmed-spark
-  --dir stack --var 'cos_offers={dashboard="admin/<model>.grafana-dashboards",…}'`,
-  with object overrides deep-merged ([ADR-0044](adr/0044-dir-names-the-wrapper.md)).
+  --dir stack --var 'cos_offers={dashboard="admin/<model>.grafana-dashboards",…}'`.
+  An object `--var` replaces the whole value, so pass every offer each time
+  ([ADR-0068](adr/0068-var-replaces-object-values.md)).
   The missing actor is someone who can read both modules, which is the right
   home for that knowledge until the modules declare it.
 

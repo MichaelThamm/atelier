@@ -258,10 +258,11 @@ atelier add https://github.com/canonical/observability-stack.git \
   --var 'model={uuid="<MODEL_UUID>"}' < /dev/null
 ```
 
-For an object value, `--var` deep-merges over what the bundles set, so
-unmentioned fields are preserved:
-`--var-file no-ingress --var 'ingress={alertmanager=true}'` keeps every other
-component off and turns only Alertmanager ingress back on.
+A `--var` replaces the whole value, objects and maps included. A key you leave
+out is not kept from the bundle; it falls back to the module's default, which is
+usually `true` for an `ingress` toggle. To turn on only Alertmanager ingress,
+name every component:
+`--var-file no-ingress --var 'ingress={alertmanager=true,catalogue=false,grafana=false,loki=false,opentelemetry_collector=false,prometheus=false}'`.
 
 Names resolve against your walk-up `atelier.presets/` bundles first, then the
 module repo's presets; a local path is also accepted. `--list-var-files` prints
@@ -423,7 +424,7 @@ atelier("add", COS_REPO, "--module", "terraform/cos-lite",
     "--dir", "stack", "--yes", "--json")
 
 # Deploy it, and deploy it again on every later run of the job. Both converge on
-# the same block; --var merges into whatever the wrapper already holds.
+# the same block; --var sets the inputs it names and leaves the rest alone.
 atelier("apply", COS_REPO, "--module", "terraform/cos-lite",
     "--dir", "stack", "--var", "model_uuid=...")
 

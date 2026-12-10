@@ -15,16 +15,12 @@ import (
 	"github.com/MichaelThamm/atelier/internal/tfvars"
 )
 
-// ApplyVarOverrides merges --var KEY=VALUE overrides into state, converting
-// each string value to the variable's declared type. Warnings are returned for
-// an undeclared name or a value that does not fit the type, so `--var` fails as
-// loudly as `--var-file` rather than dropping the input silently.
-//
-// An object/map value is deep-merged into whatever is already present rather
-// than replacing it, so `--var-file no-ingress --var 'ingress={alertmanager=true}'`
-// keeps the keys the --var does not mention. Replacement would drop them, the
-// sparse writer would then omit the whole attribute, and the module would fall
-// back to its defaults.
+// ApplyVarOverrides sets each --var KEY=VALUE in state, converting the string to
+// the variable's declared type. A value replaces the variable's current value
+// wholesale, including object and map values, so keys the override omits are
+// removed. Other variables are untouched. Warnings are returned for an undeclared
+// name or a value that does not fit the type, so `--var` fails as loudly as
+// `--var-file` rather than dropping the input silently.
 func ApplyVarOverrides(state *State, config map[string]string) []string {
 	state.EnsureValues()
 	var warnings []string
@@ -39,9 +35,6 @@ func ApplyVarOverrides(state *State, config map[string]string) []string {
 		if val == cty.NilVal {
 			warnings = append(warnings, fmt.Sprintf("--var %s=%s: value does not fit type %s, ignored", varName, strVal, declaredType(v)))
 			continue
-		}
-		if existing, ok := state.Values[varName]; ok && isObjectish(val) && isObjectish(existing) {
-			val = mergeObjects(existing, val)
 		}
 		state.Values[varName] = val
 	}
@@ -141,33 +134,11 @@ func declaredType(v *tfvars.Variable) string {
 	return v.Type.String()
 }
 
-// isObjectish reports whether a value is a non-null object or map, the shapes
-// that support key-wise merging.
+// isObjectish reports whether a value is a non-null, known object or map.
 func isObjectish(v cty.Value) bool {
 	if v == cty.NilVal || v.IsNull() || !v.IsKnown() {
 		return false
 	}
 	t := v.Type()
 	return t.IsObjectType() || t.IsMapType()
-}
-
-// mergeObjects deep-merges override into base: keys present in both recurse when
-// both sides are objects, otherwise override wins. Keys only in base are kept,
-// so fields the override does not mention survive.
-func mergeObjects(base, override cty.Value) cty.Value {
-	if !isObjectish(base) || !isObjectish(override) {
-		return override
-	}
-	out := map[string]cty.Value{}
-	for k, v := range base.AsValueMap() {
-		out[k] = v
-	}
-	for k, v := range override.AsValueMap() {
-		if existing, ok := out[k]; ok && isObjectish(existing) && isObjectish(v) {
-			out[k] = mergeObjects(existing, v)
-			continue
-		}
-		out[k] = v
-	}
-	return cty.ObjectVal(out)
 }

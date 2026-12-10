@@ -65,7 +65,8 @@ directory) and deploy that root; otherwise scaffold a wrapper in a new directory
 and run 'terraform init' and 'terraform apply'. A new directory is named after
 the module candidate unless --as or --dir says otherwise. When the wrapper
 already declares the module, its block is updated rather than duplicated: --var
-merges into the values it holds and a changed --ref re-points it. At a terminal
+updates the inputs it names (keeping unmentioned inputs) and a changed --ref
+re-points it. At a terminal
 you confirm the plan at Terraform's prompt; with no terminal it applies with
 -auto-approve.
 
