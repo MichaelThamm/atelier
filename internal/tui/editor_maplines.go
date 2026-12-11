@@ -7,13 +7,237 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/convert"
 
 	"github.com/MichaelThamm/atelier/internal/tftypes"
 	"github.com/MichaelThamm/atelier/internal/tfvars"
 )
 
-// --- map(string), line form ---
-//
+// numberLineEditor is the editable list form of list(number). It keeps the
+// line editor's row lifecycle and narrows each cell to number input.
+type numberLineEditor struct {
+	*lineEditor
+	elem        cty.Type
+	lastValid   []cty.Value
+	fromCurrent []cty.Value
+	original    cty.Value
+	changed     bool
+}
+
+func newNumberLineEditor(v *tfvars.Variable, current cty.Value) Editor {
+	readOnly := func() Editor {
+		return &readOnlyEditor{variable: v, text: "This value contains unknown or unsupported data and is not editable here; edit main.tf directly."}
+	}
+	if _, ok := numberLineValues(current); !ok {
+		return readOnly()
+	}
+	if v != nil && v.HasDefault {
+		if _, ok := numberLineValues(v.Default); !ok {
+			return readOnly()
+		}
+	}
+	src := current
+	if src == cty.NilVal || (src.IsNull() && v != nil && !v.Nullable) {
+		if v != nil && v.HasDefault && v.Default != cty.NilVal && !v.Default.IsNull() {
+			src = v.Default
+		}
+	}
+	values, _ := numberLineValues(src)
+	lines := make([]cellInput, 0, len(values))
+	lastValid := make([]cty.Value, 0, len(values))
+	fromCurrent := make([]cty.Value, 0, len(values))
+	for _, value := range values {
+		text := numberLineText(value)
+		line := newCellInput(text, false, numberRunes)
+		valid := cty.NilVal
+		if text != "" {
+			valid = value
+		}
+		lines = append(lines, line)
+		lastValid = append(lastValid, valid)
+		fromCurrent = append(fromCurrent, value)
+	}
+	elem := cty.DynamicPseudoType
+	if v != nil && v.Type != nil && v.Type.Element != nil {
+		elem = tftypes.CtyType(v.Type.Element)
+	}
+	isSet := v != nil && v.Type != nil && v.Type.Kind == tftypes.KindSet
+	le := &lineEditor{v: v, lines: lines, fresh: map[int]bool{}, confirmDelete: -1, isSet: isSet}
+	nle := &numberLineEditor{lineEditor: le, elem: elem, lastValid: lastValid, fromCurrent: fromCurrent, original: current}
+	le.onRemove = func(i int) {
+		if i >= 0 && i < len(nle.lastValid) {
+			nle.lastValid = append(nle.lastValid[:i:i], nle.lastValid[i+1:]...)
+			nle.fromCurrent = append(nle.fromCurrent[:i:i], nle.fromCurrent[i+1:]...)
+		}
+	}
+	le.onAppend = func(i int) {
+		le.lines[i].allowedRunes = numberRunes
+		for len(nle.lastValid) < len(le.lines) {
+			nle.lastValid = append(nle.lastValid, cty.NilVal)
+			nle.fromCurrent = append(nle.fromCurrent, cty.NilVal)
+		}
+	}
+	if len(le.lines) == 0 {
+		le.lines = append(le.lines, newCellInput("", false, numberRunes))
+		le.fresh[0] = true
+		nle.lastValid = append(nle.lastValid, cty.NilVal)
+		nle.fromCurrent = append(nle.fromCurrent, cty.NilVal)
+	}
+	return nle
+}
+
+// numberLineValues rejects values that a line editor could not preserve.
+func numberLineValues(value cty.Value) ([]cty.Value, bool) {
+	if value == cty.NilVal {
+		return nil, true
+	}
+	if value.IsMarked() || !value.IsKnown() {
+		return nil, false
+	}
+	if value.IsNull() {
+		return nil, true
+	}
+	typ := value.Type()
+	if !typ.IsListType() && !typ.IsSetType() && !typ.IsTupleType() {
+		return nil, false
+	}
+	values := value.AsValueSlice()
+	for _, elem := range values {
+		if elem.IsMarked() || !elem.IsKnown() {
+			return nil, false
+		}
+		if elem.IsNull() {
+			continue
+		}
+		if elem.Type() != cty.Number && elem.Type() != cty.String {
+			return nil, false
+		}
+		text := numberLineText(elem)
+		line := newCellInput(text, false, numberRunes)
+		if text == "" || line.Value() != text {
+			return nil, false
+		}
+	}
+	return values, true
+}
+
+func numberLineText(value cty.Value) string {
+	if value == cty.NilVal || !value.IsKnown() || value.IsNull() {
+		return ""
+	}
+	switch value.Type() {
+	case cty.Number:
+		return value.AsBigFloat().Text('f', -1)
+	case cty.String:
+		return value.AsString()
+	default:
+		return ""
+	}
+}
+
+func parseNumberLine(s string) (cty.Value, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return cty.NilVal, false
+	}
+	n, err := cty.ParseNumberVal(s)
+	return n, err == nil
+}
+
+func (e *numberLineEditor) Update(msg tea.Msg) (Editor, tea.Cmd) {
+	before := e.value()
+	_, cmd := e.lineEditor.Update(msg)
+	for i := range e.lines {
+		e.lines[i].allowedRunes = numberRunes
+	}
+	if !before.RawEquals(e.value()) {
+		e.changed = true
+	}
+	return e, cmd
+}
+
+func (e *numberLineEditor) View() string {
+	plain := e.lineEditor.View()
+	for _, line := range e.lines {
+		if text := strings.TrimSpace(line.Value()); text != "" {
+			if _, ok := parseNumberLine(text); !ok {
+				return styleRequiredTag.Render(plain) + " " + styleHelp.Render("(invalid number)")
+			}
+		}
+	}
+	return plain
+}
+
+func (e *numberLineEditor) CurrentValue() cty.Value {
+	// Navigation must not materialize an unset input or rewrite its source type.
+	if !e.changed {
+		return e.original
+	}
+	value := e.value()
+	// Keep raw empty values for change detection, but report the declared default.
+	if value.IsKnown() && !value.IsNull() && value.LengthInt() == 0 && e.v != nil && e.v.HasDefault && e.v.Default != cty.NilVal {
+		return e.v.Default
+	}
+	return value
+}
+
+func (e *numberLineEditor) value() cty.Value {
+	vals := make([]cty.Value, 0, len(e.lines))
+	for i := range e.lines {
+		raw := e.lines[i].Value()
+		text := strings.TrimSpace(raw)
+		if i < len(e.fromCurrent) && e.fromCurrent[i] != cty.NilVal {
+			original := e.fromCurrent[i]
+			if raw == numberLineText(original) && (raw != "" || !original.IsKnown() || original.IsNull()) {
+				if raw != "" && i < len(e.lastValid) {
+					e.lastValid[i] = original
+				}
+				vals = append(vals, original)
+				continue
+			}
+		}
+		if text == "" {
+			continue
+		}
+		if n, ok := parseNumberLine(text); ok {
+			if i < len(e.lastValid) {
+				e.lastValid[i] = n
+			}
+			vals = append(vals, n)
+			continue
+		}
+		if i < len(e.lastValid) && e.lastValid[i] != cty.NilVal {
+			vals = append(vals, e.lastValid[i])
+			continue
+		}
+		if i < len(e.fromCurrent) && e.fromCurrent[i] != cty.NilVal {
+			vals = append(vals, e.fromCurrent[i])
+		}
+	}
+	if len(vals) == 0 {
+		if e.isSet {
+			return cty.SetValEmpty(e.elem)
+		}
+		return cty.ListValEmpty(e.elem)
+	}
+	// A tuple can retain untouched strings alongside edited numbers.
+	for _, val := range vals[1:] {
+		if !val.Type().Equals(vals[0].Type()) {
+			tuple := cty.TupleVal(vals)
+			if e.isSet {
+				if set, err := convert.Convert(tuple, cty.Set(e.elem)); err == nil {
+					return set
+				}
+			}
+			return tuple
+		}
+	}
+	if e.isSet {
+		return cty.SetVal(vals)
+	}
+	return cty.ListVal(vals)
+}
+
 // lineEditor is the widget for a `map(string)` that sits inside another
 // variable — a `config` or `storage_directives` field of an object. It edits
 // the map as the HCL it is written as: one `key = value` per line.
@@ -47,7 +271,9 @@ type lineEditor struct {
 	// fresh marks lines appended in this session, as opposed to read from
 	// main.tf. An untouched fresh line is silently abandoned when the user
 	// moves away from it, so a stray Enter does not leave a blank row behind.
-	fresh map[int]bool
+	fresh    map[int]bool
+	onRemove func(int)
+	onAppend func(int)
 
 	confirmDelete int
 	nudge         string
@@ -132,9 +358,16 @@ func (e *lineEditor) removeLine(i int) {
 		return
 	}
 	e.lines = append(e.lines[:i], e.lines[i+1:]...)
+	if e.onRemove != nil {
+		e.onRemove(i)
+	}
 	// Indices shift, so mark every surviving populated line as not-fresh
 	// rather than trying to remap the set.
 	e.fresh = map[int]bool{}
+	if len(e.lines) == 0 {
+		e.appendLine()
+		return
+	}
 	if e.cursor >= len(e.lines) {
 		e.cursor = len(e.lines) - 1
 	}
@@ -145,6 +378,9 @@ func (e *lineEditor) removeLine(i int) {
 
 func (e *lineEditor) appendLine() {
 	e.lines = append(e.lines, newCellInput("", false, ""))
+	if e.onAppend != nil {
+		e.onAppend(len(e.lines) - 1)
+	}
 	e.fresh[len(e.lines)-1] = true
 	e.cursor = len(e.lines) - 1
 }
@@ -272,6 +508,13 @@ func (e *lineEditor) CurrentValue() cty.Value {
 			if s := strings.TrimSpace(e.lines[i].Value()); s != "" {
 				vals = append(vals, cty.StringVal(s))
 			}
+		}
+		if len(vals) == 0 {
+			elem := tftypes.CtyType(e.v.Type.Element)
+			if e.isSet {
+				return cty.SetValEmpty(elem)
+			}
+			return cty.ListValEmpty(elem)
 		}
 		if e.isSet {
 			return cty.SetVal(vals)
