@@ -152,6 +152,17 @@ func TestVarArgs(t *testing.T) {
 	}
 }
 
+func TestVarArgsRedacted(t *testing.T) {
+	vars := map[string]string{"settings": "sensitive", "region": "eu"}
+	got := varArgsRedacted(vars, map[string]bool{"settings": true, "absent": true})
+	if got != " -var region=eu -var settings='<redacted>'" {
+		t.Errorf("redacted args = %q", got)
+	}
+	if vars["settings"] != "sensitive" {
+		t.Fatal("redaction changed the query value")
+	}
+}
+
 func TestRemoveGeneratedImportsFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, DefaultImportsFile)

@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/ext/typeexpr"
 	"github.com/hashicorp/hcl/v2/hclparse"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/hashicorp/hcl/v2/hclwrite"
@@ -51,6 +52,7 @@ type ListResource struct {
 type ConfigAttr struct {
 	Name     string
 	Required bool
+	Type     cty.Type
 }
 
 // HasConfigAttr reports whether the list resource declares a config argument
@@ -84,8 +86,12 @@ func DiscoverListResources(schemas *tfjson.ProviderSchemas) []ListResource {
 			}
 			if sch != nil && sch.Block != nil {
 				for name, a := range sch.Block.Attributes {
-					required := a != nil && a.Required
-					lr.ConfigAttrs = append(lr.ConfigAttrs, ConfigAttr{Name: name, Required: required})
+					attr := ConfigAttr{Name: name}
+					if a != nil {
+						attr.Required = a.Required
+						attr.Type = a.AttributeType
+					}
+					lr.ConfigAttrs = append(lr.ConfigAttrs, attr)
 				}
 				sort.Slice(lr.ConfigAttrs, func(i, j int) bool {
 					return lr.ConfigAttrs[i].Name < lr.ConfigAttrs[j].Name
@@ -140,6 +146,10 @@ func SelectByType(all []ListResource, types []string) (selected []ListResource, 
 // existingVars names variables already declared in the root module (from *.tf
 // files); those declarations are skipped to avoid duplicates.
 func RenderQueryFile(selected []ListResource, config map[string]string, existingVars ...string) []byte {
+	return renderQueryFile(selected, config, nil, existingVars)
+}
+
+func renderQueryFile(selected []ListResource, config map[string]string, types map[string]cty.Type, existingVars []string) []byte {
 	skip := make(map[string]bool, len(existingVars))
 	for _, v := range existingVars {
 		skip[v] = true
@@ -157,7 +167,18 @@ func RenderQueryFile(selected []ListResource, config map[string]string, existing
 			continue
 		}
 		vb := body.AppendNewBlock("variable", []string{k})
-		vb.Body().SetAttributeRaw("type", stringTypeToken())
+		if ty, ok := types[k]; ok {
+			tokens, _ := hclsyntax.LexExpression([]byte(typeexpr.TypeString(ty)), "type", hcl.InitialPos)
+			var raw hclwrite.Tokens
+			for _, token := range tokens {
+				if token.Type != hclsyntax.TokenEOF {
+					raw = append(raw, &hclwrite.Token{Type: token.Type, Bytes: token.Bytes})
+				}
+			}
+			vb.Body().SetAttributeRaw("type", raw)
+		} else {
+			vb.Body().SetAttributeRaw("type", stringTypeToken())
+		}
 		declared++
 	}
 	if declared > 0 {

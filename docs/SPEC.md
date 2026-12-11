@@ -370,7 +370,16 @@ Flags:
   variable of the same name and leaves it unset, that input is seeded from it,
   so the same value never has to be given twice. For Juju, the model UUID is
   supplied automatically when the wrapper or existing state records it; the
-  flag is needed only when neither does.
+  flag is needed only when neither does. When a dotted override targets a parent
+  accepted by a selected list resource, import passes the updated parent to the
+  query only if it can reconstruct it entirely from explicit `--var` flags. Otherwise
+  it stops and asks for an explicit `--query-var` for that parent. An explicit
+  query variable wins. Import does not reconstruct inherited wrapper values or
+  defaults into query arguments or diagnostics. Terraform diagnostics may include
+  explicitly supplied query values. A selected list resource accepting a string
+  inherited only from the wrapper, a variable default, or a var-file requires an
+  explicit `--query-var`; unrelated inherited values are not sent to the query.
+  The Juju model UUID derived by the provider remains automatic. These checks happen after schema discovery but before changes to an existing wrapper are written. If an existing root variable would alter the reconstructed value through type conversion or defaults, import asks for an explicit `--query-var` instead. For an explicit query value for that dotted parent, Terraform applies the root variable's normal conversions and defaults, but import rejects fields that its declared object type would discard. Defaults applied within Terraform are not added to the command arguments. A fresh bootstrap may already have written its initial files.
 - `--var-file <path|name>` — seed values from a `.tfvars` file (repeatable): a
   local path, a walk-up `atelier.presets/` bundle, or a name committed to the
   module repo.
@@ -430,14 +439,7 @@ adding modules:
   `--as` is provided.
 - Accepts a gallery entry name (§6.8) in place of a URL: the name expands to the
   entry's module, ref, block, and preset; an explicit flag still wins.
-- Applies any `--var-file` values (a local path, a walk-up `atelier.presets/`
-  bundle, or a name committed to the module repo), then any `--var` overrides,
-  and writes them to the wrapper. `--var` wins over `--var-file`. A `--var`
-  replaces the variable's whole value, including object and map values: keys it
-  omits are dropped, not kept from the file. An omitted key of an object
-  variable takes the module's default, so `--var-file no-ingress --var
-  'ingress={alertmanager=true}'` turns on every ingress whose default is `true`.
-  To disable all but Alertmanager, name every key.
+- Applies any `--var-file` values (a local path, a walk-up `atelier.presets/` bundle, or a name committed to the module repo), then any `--var` overrides, and writes them to the wrapper. A whole-variable flag replaces the value, while a dot-path flag updates one object attribute or map key and preserves its siblings (§6.8). For example, `--var-file no-ingress --var ingress.alertmanager=true` enables Alertmanager without changing the other ingress values.
 - Runs the target-directory preflight (§6.5) before writing anything.
 - Refuses to add a module the wrapper already references at the same ref (§6.7).
 - Does **not** run `terraform init` or `terraform apply`, then launches the TUI
@@ -696,14 +698,12 @@ exactly like any other `--var-file`.
   **none** of the composed presets, because it must describe a deployment that
   already exists ([ADR-0047](adr/0047-import-gallery-name.md)); the skipped
   presets are named on stderr.
-- `--var <K=V>` sets a single module input directly (repeatable). It is applied
-  after every `--var-file`, so it wins, and accepts an HCL expression for
-  structured values. An object/map value replaces the variable's current value
-  whole, so omitted keys fall back to their defaults (e.g. `--var
-  'ingress={alertmanager=false}'` leaves the other ingress keys at `true`). A name
-  the module does not declare, or a value that does not fit the declared type,
-  is reported as a warning and skipped — `--var` is explicit input, so a typo is
-  never applied silently.
+- `--var <K=V>` sets a module input directly (repeatable) on `add`, `apply`, and `import`. Both whole-variable replacement and dot-path updates are supported together in v1 ([ADR-0068](adr/0068-var-replaces-object-values.md), [ADR-0069](adr/0069-var-dot-paths.md)). `--var` is applied after every `--var-file`; later files still win over earlier files, and their behavior is otherwise unchanged.
+  - `--var name=value` replaces the variable's whole value, including an object or map. Omitted map keys are dropped; omitted object attributes take their declared defaults where applicable. Structured values use HCL expressions.
+  - `--var name.path=value` updates the named leaf of an object or map, preserving siblings. Each literal path segment names an object attribute or map key; segments may contain slashes or digits. The leaf is converted using its declared type. A missing or null intermediate object or map is created, using a declared non-null optional default when Terraform would apply one. List, set, tuple, scalar, and dynamically typed (`any`) intermediates cannot be traversed. Empty map keys and keys containing a literal dot or `=` cannot be expressed as path segments; use a whole-variable flag with an HCL object or map instead.
+  - The base is the effective value from the existing wrapper, then any `--var-file` values, or the module default when no value was supplied. An unresolved expression needed for a path update is not replaced or treated as a missing value: the command fails and the expression is preserved. A whole-variable flag can replace it explicitly.
+  - Overrides are processed in sorted key order, not command-line order. A parent is applied before its descendants, so a child refines a whole-variable or intermediate replacement regardless of flag order. When the same exact key is repeated, its last flag wins before sorting. For example, `--var ingress.alertmanager=true --var 'ingress={alertmanager=false,grafana=false}'` sets Alertmanager to `true` and Grafana to `false`.
+  - `import` requires an Atelier wrapper (existing or created with `--source`) for dotted paths. An invalid dotted path, including an unknown variable or object attribute, a non-object/map intermediate, an invalid leaf value, or an unresolved expression needed for the update, returns an error. The command fails without applying the override or running `terraform apply`; fresh bootstrap may already have written files. Creating a missing intermediate does not bypass required fields or Terraform validation. A `map(any)` update that would change a sibling through type coercion is rejected. A whole-variable `--var` with an unknown name or invalid value remains a warning and is skipped.
 - An attribute a `--var-file` does not fit — an undeclared name or a
   type-mismatched value — is skipped with a warning; `--strict` makes those
   binding problems fatal. Object/tuple values are not type-checked (Atelier's
@@ -733,9 +733,11 @@ running infrastructure. It does the `mkdir && cd` and the `terraform init &&
 terraform apply` a user would otherwise do by hand, so "just apply this module"
 is one command. See [ADR-0034](adr/0034-module-apply-one-liner.md).
 
+For example, with `MODEL_UUID` set to an existing Juju model's UUID:
+
 ```
 atelier apply https://github.com/canonical/observability-stack.git \
-  --module terraform/cos-lite --var model_uuid=<MODEL_UUID>
+  --module terraform/cos-lite --var "model.uuid=$MODEL_UUID"
 ```
 
 The target — `--dir`, else the current directory — decides the shape of the
@@ -808,10 +810,7 @@ So the three cases that matter:
 - **A different `--ref` re-points the block** rather than appending a second one.
   Inputs the new revision still declares are carried over, ones it dropped are
   removed, and ones it adds are reported.
-- **A `--var` sets the inputs it names.** Every input the flags do not mention
-  keeps the value it had, and an object or map value it names replaces the old
-  one whole (§6.2). The freshly cloned module carries *defaults*, so an apply
-  that did not read the block back would revert everything the user configured.
+- **A `--var` sets the inputs it names.** Every input the flags do not mention keeps the value it had. A whole-variable flag replaces an object or map, while a dot-path flag updates only the named leaf (§6.8). The freshly cloned module carries *defaults*, so an apply that did not read the block back would revert everything the user configured.
 
 Carrying the block's current declaration onto the newly cloned schema is what
 makes the third case safe. It is read against the new schema, so a value arrives
@@ -1316,11 +1315,7 @@ library to preserve formatting and any user-added comments. The rules for
 - **Optional variables** (variables with a `default`): emitted only if the
   current value differs from the default.
 
-This rule applies recursively for `object` types with `optional(T, default)`
-fields: each field is emitted only if it differs from its `optional()` default,
-unless it has no default (a `optional(T)` form without a second argument),
-in which case it inherits Terraform's zero-value behaviour and Atelier treats
-it as optional with the zero value as default.
+For object fields, Atelier omits an optional field when Terraform would fill in the same `optional()` default. An `optional(T)` field without a second argument defaults to `null`, so an explicitly supplied empty string, `false`, or empty collection is not treated as null. Required object fields remain in an emitted object. The TUI still handles empty collections as described in §8.3.
 
 ### 10.2 Round-trip and hand-editing
 

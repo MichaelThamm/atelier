@@ -211,8 +211,8 @@ func TestApplyVarOverrides_MapReplacesOmittedKeysBothWays(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := seedState(t, workers)
 			s.Values["workers"] = tc.current
-			if warns := ApplyVarOverrides(s, map[string]string{"workers": tc.flag}); len(warns) != 0 {
-				t.Fatalf("unexpected warnings: %v", warns)
+			if warns, err := ApplyVarOverrides(s, map[string]string{"workers": tc.flag}); len(warns) != 0 || err != nil {
+				t.Fatalf("unexpected warnings or error: %v %v", warns, err)
 			}
 			got := s.Values["workers"].AsValueMap()
 			for _, k := range tc.want {
@@ -245,7 +245,10 @@ func TestApplyVarOverrides_WinsOverVarFiles(t *testing.T) {
 	)
 	s.Values["name"] = cty.StringVal("from-file")
 
-	warns := ApplyVarOverrides(s, map[string]string{"name": "from-var", "replicas": "5"})
+	warns, err := ApplyVarOverrides(s, map[string]string{"name": "from-var", "replicas": "5"})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if len(warns) != 0 {
 		t.Errorf("unexpected warnings: %v", warns)
@@ -261,7 +264,10 @@ func TestApplyVarOverrides_WinsOverVarFiles(t *testing.T) {
 // An undeclared --var name is reported, not silently dropped.
 func TestApplyVarOverrides_UnknownVariableWarns(t *testing.T) {
 	s := seedState(t, mustVarT(t, "name", "string", cty.NilVal, false))
-	warns := ApplyVarOverrides(s, map[string]string{"nonexistent": "1"})
+	warns, err := ApplyVarOverrides(s, map[string]string{"nonexistent": "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(warns) != 1 || !strings.Contains(warns[0], "unknown variable") {
 		t.Errorf("warnings = %v, want one about an unknown variable", warns)
 	}
@@ -273,7 +279,10 @@ func TestApplyVarOverrides_UnknownVariableWarns(t *testing.T) {
 // A --var value that does not fit the declared type is reported, not dropped.
 func TestApplyVarOverrides_TypeMismatchWarns(t *testing.T) {
 	s := seedState(t, mustVarT(t, "replicas", "number", cty.NumberIntVal(1), true))
-	warns := ApplyVarOverrides(s, map[string]string{"replicas": "abc"})
+	warns, err := ApplyVarOverrides(s, map[string]string{"replicas": "abc"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(warns) != 1 || !strings.Contains(warns[0], "does not fit type") {
 		t.Errorf("warnings = %v, want one about a type mismatch", warns)
 	}
@@ -282,7 +291,10 @@ func TestApplyVarOverrides_TypeMismatchWarns(t *testing.T) {
 // Warnings are ordered deterministically even though the input is a map.
 func TestApplyVarOverrides_WarningsSorted(t *testing.T) {
 	s := seedState(t, mustVarT(t, "name", "string", cty.NilVal, false))
-	warns := ApplyVarOverrides(s, map[string]string{"zzz": "1", "aaa": "1", "mmm": "1"})
+	warns, err := ApplyVarOverrides(s, map[string]string{"zzz": "1", "aaa": "1", "mmm": "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(warns) != 3 {
 		t.Fatalf("warnings = %v, want 3", warns)
 	}

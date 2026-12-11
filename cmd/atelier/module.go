@@ -13,6 +13,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 
 	"github.com/MichaelThamm/atelier/internal/bootstrap"
@@ -45,7 +46,9 @@ Options:
   --var-file PATH|NAME   Seed values from a .tfvars bundle: a local path, a name
                          in an ancestor atelier.presets/ directory, or a name
                          committed to the module repo. Repeat for several.
-  --var KEY=VALUE        Set a module input. Repeatable; wins over --var-file.
+  --var KEY=VALUE        Set an input or nested path (e.g. workers.read.size).
+                         Repeatable; wins over --var-file. Dot paths cannot
+                         address keys containing dots or '='; quote spaces.
   --list-var-files       Print the .tfvars bundles this module can use and exit.
   --all                  With --list-var-files, also print every bundled preset.
   --strict               Make var-file binding warnings fatal.
@@ -82,7 +85,9 @@ Options:
   --module SUBDIR        Subdirectory within the repository holding the module.
   --dir PATH             Target directory (default: the current directory).
   --var-file PATH|NAME   Seed values from a .tfvars bundle. Repeat for several.
-  --var KEY=VALUE        Set a module input. Repeatable; wins over --var-file.
+  --var KEY=VALUE        Set an input or nested path (e.g. workers.read.size).
+                         Repeatable; wins over --var-file. Dot paths cannot
+                         address keys containing dots or '='; quote spaces.
   --list-var-files       Print the .tfvars bundles this module can use and exit.
   --all                  With --list-var-files, also print every bundled preset.
 
@@ -272,14 +277,23 @@ func warnIgnoredDepth(opts moduleOpts) {
 	}
 }
 
-// validateVarPair checks a `KEY=VALUE` --var argument and reports the same
-// errors as import's --var parsing. The key must be a valid HCL identifier.
+// validateVarPair checks a `KEY=VALUE` --var argument. The first segment is
+// a variable identifier; later segments are literal map keys or attributes.
 func validateVarPair(pair string) error {
 	k, _, ok := strings.Cut(pair, "=")
 	if !ok || k == "" {
 		return fmt.Errorf("--var expects KEY=VALUE, got %q", pair)
 	}
-	return validateVarKey(k)
+	parts := strings.Split(k, ".")
+	if !hclsyntax.ValidIdentifier(parts[0]) {
+		return fmt.Errorf("--var key %q has invalid variable name %q: expected an HCL identifier", k, parts[0])
+	}
+	for _, segment := range parts[1:] {
+		if segment == "" {
+			return fmt.Errorf("--var key %q has an empty path segment", k)
+		}
+	}
+	return nil
 }
 
 // varsToMap turns validated `KEY=VALUE` pairs into the map
@@ -429,10 +443,15 @@ func applyVarFlags(state *wrapper.State, wrapperDir, cloneDir, modulePath string
 			fmt.Fprintln(os.Stderr, "warning:", w)
 		}
 	}
-	for _, w := range wrapper.ApplyVarOverrides(state, varsToMap(vars)) {
+	return applyVarOverrides(state, varsToMap(vars))
+}
+
+func applyVarOverrides(state *wrapper.State, config map[string]string) error {
+	warns, err := wrapper.ApplyVarOverrides(state, config)
+	for _, w := range warns {
 		fmt.Fprintln(os.Stderr, "warning:", w)
 	}
-	return nil
+	return err
 }
 
 // runModuleAdd implements `atelier add <url>`. It scaffolds a wrapper for

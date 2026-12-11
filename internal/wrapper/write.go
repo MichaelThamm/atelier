@@ -164,7 +164,7 @@ func (s *State) RenderMain() ([]byte, error) {
 				continue
 			}
 		}
-		body.SetAttributeValue(v.Name, writeVal)
+		body.SetAttributeRaw(v.Name, TokensForValue(writeVal))
 	}
 
 	// Prune attributes orphaned by a schema change. When a ref switch moves the
