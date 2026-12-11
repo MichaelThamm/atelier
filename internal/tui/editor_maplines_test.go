@@ -210,7 +210,7 @@ func TestNewFieldEditor_picksLineFormForNestedMapString(t *testing.T) {
 	}{
 		{"config", "*tui.lineEditor"},
 		{"obj_map", "*tui.mapObjectEditor"},
-		{"scalars", "*tui.lineEditor"},
+		{"scalars", "*tui.readOnlyEditor"},
 		{"flag", "*tui.boolEditor"},
 	}
 	for _, tc := range tests {

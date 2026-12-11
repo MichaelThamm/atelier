@@ -296,6 +296,13 @@ func (e *mapObjectEditor) Update(msg tea.Msg) (Editor, tea.Cmd) {
 // in, Esc is owned by the editor to pop one level.
 func (e *mapObjectEditor) AtTopLevel() bool { return e.drilledIn == nil }
 
+func (e *mapObjectEditor) resetFocused() bool {
+	if sub, ok := e.drilledIn.(interface{ resetFocused() bool }); ok {
+		return sub.resetFocused()
+	}
+	return false
+}
+
 func (e *mapObjectEditor) View() string {
 	// Drilled-in: show breadcrumb + entry editor.
 	if e.drilledIn != nil {
@@ -368,7 +375,11 @@ func (e *mapObjectEditor) CurrentValue() cty.Value {
 			continue
 		}
 		if wv, ok := row.editor.(EditorWithValue); ok {
-			m[key] = wv.CurrentValue()
+			value := wv.CurrentValue()
+			if value == cty.NilVal {
+				value = cty.EmptyObjectVal
+			}
+			m[key] = value
 		}
 	}
 	if len(m) == 0 {
