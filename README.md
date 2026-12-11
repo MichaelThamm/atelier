@@ -359,7 +359,7 @@ The pieces that make this work:
 - **`--var`** sets a single input and wins over any bundle. A structured value
   is one flag with an HCL expression, e.g. `--var 'model={uuid="…"}'`.
 - **`--query-var model_uuid`** is required by the Juju provider's list
-  resources; `--var model` pins the module's own model input.
+  resources; `--var model` pins the module's own model input. If a selected list resource accepts a value inherited from the wrapper, a module default, or a var-file, supply it explicitly with `--query-var`. The Juju model UUID is still derived automatically when available. Terraform diagnostics may include explicit query values.
 - **`--list-var-files`** works on both `atelier add` and `import` (the latter
   needs `--source`, since the repo is only searched after a clone). It lists the
   bundles for the module you named; `--all` lists every bundled preset.

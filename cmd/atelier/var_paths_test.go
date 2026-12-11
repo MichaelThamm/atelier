@@ -7,26 +7,6 @@ import (
 	"testing"
 )
 
-func fakeImportQuery(t *testing.T) string {
-	t.Helper()
-	argsFile := filepath.Join(t.TempDir(), "query-args")
-	bin := t.TempDir()
-	script := `#!/bin/sh
-case "$1" in
-  version) printf '%s\n' '{"terraform_version":"1.15.0","platform":"linux_amd64","provider_selections":{},"terraform_outdated":false}' ;;
-  providers) printf '%s\n' '{"format_version":"1.0","provider_schemas":{"registry.terraform.io/example/provider":{"list_resource_schemas":{"example_item":{"block":{"attributes":{"settings":{"type":["map","string"],"optional":true},"password":{"type":"string","optional":true}}}},"example_other":{"block":{"attributes":{"other":{"type":"string","optional":true}}}}}}}}' ;;
-  init) if [ -n "$INIT_EDIT" ]; then printf '\n# external edit\n' >> main.tf; fi ;;
-  query) printf '%s\0' "$@" > "$QUERY_ARGS"; if [ -n "$QUERY_MAIN" ]; then /bin/cat main.tf > "$QUERY_MAIN"; fi; exit 1 ;;
-esac
-`
-	if err := os.WriteFile(filepath.Join(bin, "terraform"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin)
-	t.Setenv("QUERY_ARGS", argsFile)
-	return argsFile
-}
-
 func TestImportVarPaths(t *testing.T) {
 	cases := []struct {
 		pair    string

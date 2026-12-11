@@ -2,6 +2,8 @@ package wrapper
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -370,5 +372,48 @@ func TestApplyVarPathOrdering(t *testing.T) {
 	want := pathValue(t, `{a={x=true,y=true}}`)
 	if !s.Values["v"].RawEquals(want) {
 		t.Fatalf("got %s, want %s", s.Values["v"].GoString(), want.GoString())
+	}
+}
+
+func TestApplyVarPathRenderedValues(t *testing.T) {
+	cases := []struct {
+		name, typ, def, current, path, input, want string
+		hasDefault                                 bool
+	}{
+		{"variable default sibling", `object({grafana=optional(bool,true),alertmanager=optional(bool,true)})`, `{grafana=false}`, "", "v.alertmanager", "false", `{grafana=false,alertmanager=false}`, true},
+		{"empty argument overrides variable default", `object({grafana=optional(bool,true)})`, `{grafana=false}`, "", "v.grafana", "true", `{}`, true},
+		{"nested optional default sibling", `object({nested=optional(object({x=optional(bool,true),y=optional(bool,true)}),{x=false})})`, `{}`, "", "v.nested.y", "false", `{nested={x=false,y=false}}`, true},
+		{"partial prior uses type defaults", `object({a=optional(bool,true),b=optional(bool,true)})`, `{a=false,b=false}`, `{a=false}`, "v.a", "true", `{}`, true},
+		{"required field zero", `object({required=bool,changed=optional(bool,true)})`, "", `{required=false}`, "v.changed", "false", `{required=false,changed=false}`, false},
+		{"null root to empty object", `object({a=optional(bool,true)})`, "null", "", "v.a", "true", `{}`, true},
+		{"unknown sibling survives", `object({a=bool})`, "", `{a=true,legacy="keep"}`, "v.a", "false", `{a=false,legacy="keep"}`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			def := cty.NilVal
+			if tc.def != "" {
+				def = pathValue(t, tc.def)
+			}
+			v := mustVarT(t, "v", tc.typ, def, tc.hasDefault)
+			s := &State{Dir: t.TempDir(), ModuleBlockName: "test", Source: "./module", Vars: []tfvars.Variable{v}, Values: map[string]cty.Value{}}
+			if tc.current != "" {
+				s.Values["v"] = pathValue(t, tc.current)
+			}
+			if _, err := ApplyVarOverrides(s, map[string]string{tc.path: tc.input}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Write(); err != nil {
+				t.Fatal(err)
+			}
+			parsed, err := ReadMain(s.Dir, s.Vars)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, ok := parsed.Values["v"]
+			if !ok || !got.RawEquals(pathValue(t, tc.want)) {
+				body, _ := os.ReadFile(filepath.Join(s.Dir, MainTF))
+				t.Fatalf("rendered %s; expected v=%s", body, tc.want)
+			}
+		})
 	}
 }
