@@ -23,9 +23,11 @@ import (
 // For fields whose own type is a collection (object/map/list/set) pressing
 // Enter drills into the sub-editor. Esc returns to the parent field list.
 type objectEditor struct {
-	v      *tfvars.Variable
-	fields []objectFieldRow
-	cursor int
+	v        *tfvars.Variable
+	original cty.Value
+	base     cty.Value
+	fields   []objectFieldRow
+	cursor   int
 
 	// drilledIn is non-nil when the user has pressed Enter on a collection
 	// field, delegating all input/view to that field's sub-editor. Esc
@@ -35,30 +37,42 @@ type objectEditor struct {
 }
 
 type objectFieldRow struct {
-	Name string
-	Type *tftypes.Type
+	Name     string
+	Type     *tftypes.Type
+	Optional bool
 	// HasDefault and Default mirror the declared optional(T, default) on
 	// the underlying type, so ResetFocused can rebuild the sub-editor with
 	// the right starting value without re-parsing the type expression.
 	HasDefault bool
 	Default    cty.Value
 	editor     Editor
+	changed    bool
+	reset      bool
 }
 
 func newObjectEditor(v *tfvars.Variable, current cty.Value) *objectEditor {
-	oe := &objectEditor{v: v}
+	if current == cty.NilVal && v.HasDefault {
+		current = v.Default
+	}
+	oe := &objectEditor{v: v, original: current}
 	if v.Type == nil {
 		return oe
 	}
 	curMap := map[string]cty.Value{}
-	if current != cty.NilVal && !current.IsNull() && current.Type().IsObjectType() {
-		curMap = current.AsValueMap()
+	source := current
+	if source != cty.NilVal && source.IsNull() && v.HasDefault && !v.Nullable {
+		source = v.Default
+	}
+	oe.base = source
+	if source != cty.NilVal && source.IsKnown() && !source.IsNull() && (source.Type().IsObjectType() || source.Type().IsMapType()) {
+		curMap = source.AsValueMap()
 	}
 	for _, name := range v.Type.AttrOrder {
 		attr := v.Type.Attributes[name]
 		row := objectFieldRow{
 			Name:       name,
 			Type:       attr.Type,
+			Optional:   attr.Optional,
 			HasDefault: attr.HasDefault,
 			Default:    attr.Default,
 		}
@@ -80,33 +94,95 @@ func newFieldEditor(name string, typ *tftypes.Type, hasDefault bool, def, curren
 		Type:       typ,
 		HasDefault: hasDefault,
 		Default:    def,
+		// Optional attribute defaults apply to null as well as missing values.
+		Nullable: false,
 	}
-	if typ != nil && typ.Kind == tftypes.KindMap && isScalarKind(typ.Element) {
+	if typ != nil && typ.Kind == tftypes.KindMap && typ.Element != nil && typ.Element.Kind == tftypes.KindString {
 		return newLineEditor(v, current)
 	}
-	if typ != nil && (typ.Kind == tftypes.KindList || typ.Kind == tftypes.KindSet) && isScalarKind(typ.Element) {
-		return newLineEditor(v, current)
+	if typ != nil && (typ.Kind == tftypes.KindList || typ.Kind == tftypes.KindSet) && typ.Element != nil && typ.Element.Kind == tftypes.KindNumber {
+		return newNumberLineEditor(v, current)
 	}
 	return newEditor(v, current)
 }
 
-// isScalarKind reports whether a collection's elements are plain scalars, which
-// is the case the line form can render faithfully.
-func isScalarKind(t *tftypes.Type) bool {
-	return t != nil && (t.Kind == tftypes.KindString || t.Kind == tftypes.KindNumber || t.Kind == tftypes.KindBool)
-}
+// ResetFocused restores the focused editable field to its declared default.
+func (e *objectEditor) ResetFocused() { e.resetFocused() }
 
-// ResetFocused rebuilds the focused field's sub-editor from the field's
-// declared default, throwing away any user edits to it. The aggregated
-// CurrentValue() will then report the default; the caller (model layer) is
-// responsible for propagating it into state.Values and the sparse-write
-// rule takes care of removing the field from main.tf.
-func (e *objectEditor) ResetFocused() {
+func (e *objectEditor) resetFocused() bool {
+	if e.drilledIn != nil {
+		if sub, ok := e.drilledIn.(interface{ resetFocused() bool }); ok {
+			f := &e.fields[e.drilledInField]
+			before := editorValue(f.editor)
+			if sub.resetFocused() {
+				if !sameEditorValue(before, editorValue(f.editor)) {
+					f.changed, f.reset = true, false
+				}
+				return true
+			}
+		}
+	}
 	if e.cursor < 0 || e.cursor >= len(e.fields) {
-		return
+		return false
 	}
 	f := &e.fields[e.cursor]
+	if _, editable := f.editor.(EditorWithValue); !editable {
+		return true
+	}
+	alreadyDefault := false
+	if !f.changed {
+		current := cty.NilVal
+		if e.base != cty.NilVal && e.base.IsKnown() && !e.base.IsNull() && (e.base.Type().IsObjectType() || e.base.Type().IsMapType()) {
+			current = e.base.AsValueMap()[f.Name]
+		}
+		alreadyDefault = current == cty.NilVal || (f.Optional && current.IsNull())
+	}
 	f.editor = newFieldEditor(f.Name, f.Type, f.HasDefault, f.Default, cty.NilVal)
+	if !alreadyDefault {
+		f.changed, f.reset = true, true
+	}
+	if e.drilledIn != nil {
+		e.drilledIn = f.editor
+	}
+	e.applyFieldFocus()
+	return true
+}
+
+func editorValue(ed Editor) cty.Value {
+	if v, ok := ed.(EditorWithValue); ok {
+		return v.CurrentValue()
+	}
+	return cty.NilVal
+}
+
+func sameEditorValue(a, b cty.Value) bool {
+	if a == cty.NilVal || b == cty.NilVal {
+		return a == cty.NilVal && b == cty.NilVal
+	}
+	return a.RawEquals(b)
+}
+
+// updateField records value changes, not caret or collection navigation.
+func (e *objectEditor) updateField(i int, msg tea.Msg) tea.Cmd {
+	f := &e.fields[i]
+	before := editorValue(f.editor)
+	ed, cmd := f.editor.Update(msg)
+	f.editor = ed
+	after := editorValue(ed)
+	changed := !sameEditorValue(before, after)
+	// A bool widget can explicitly select false even when its placeholder is false.
+	if _, ok := ed.(*boolEditor); ok {
+		if k, ok := msg.(tea.KeyMsg); ok {
+			switch k.String() {
+			case " ", "enter", "t", "y", "f", "n":
+				changed = true
+			}
+		}
+	}
+	if changed {
+		f.changed, f.reset = true, false
+	}
+	return cmd
 }
 
 // Update routes key events. When drilled into a collection field, all input
@@ -128,17 +204,15 @@ func (e *objectEditor) Update(msg tea.Msg) (Editor, tea.Cmd) {
 	if e.drilledIn != nil {
 		if k.Type == tea.KeyEscape {
 			if tp, ok := e.drilledIn.(depthProvider); ok && !tp.AtTopLevel() {
-				ed, cmd := e.drilledIn.Update(msg)
-				e.drilledIn = ed
-				e.fields[e.drilledInField].editor = ed
+				cmd := e.updateField(e.drilledInField, msg)
+				e.drilledIn = e.fields[e.drilledInField].editor
 				return e, cmd
 			}
 			e.drilledIn = nil
 			return e, nil
 		}
-		ed, cmd := e.drilledIn.Update(msg)
-		e.drilledIn = ed
-		e.fields[e.drilledInField].editor = ed
+		cmd := e.updateField(e.drilledInField, msg)
+		e.drilledIn = e.fields[e.drilledInField].editor
 		return e, cmd
 	}
 
@@ -220,9 +294,7 @@ func (e *objectEditor) Update(msg tea.Msg) (Editor, tea.Cmd) {
 			t.Kind == tftypes.KindSet) {
 			return e, nil
 		}
-		ed, cmd := e.fields[e.cursor].editor.Update(msg)
-		e.fields[e.cursor].editor = ed
-		return e, cmd
+		return e, e.updateField(e.cursor, msg)
 	}
 	return e, nil
 }
@@ -489,14 +561,43 @@ func typeSpecificHint(t *tftypes.Type) string {
 }
 
 func (e *objectEditor) CurrentValue() cty.Value {
-	m := map[string]cty.Value{}
+	changed := false
 	for _, f := range e.fields {
-		if wv, ok := f.editor.(EditorWithValue); ok {
-			m[f.Name] = wv.CurrentValue()
+		changed = changed || f.changed
+	}
+	if !changed {
+		return e.original
+	}
+	m := map[string]cty.Value{}
+	if e.base != cty.NilVal && e.base.IsKnown() && !e.base.IsNull() && (e.base.Type().IsObjectType() || e.base.Type().IsMapType()) {
+		for name, value := range e.base.AsValueMap() {
+			m[name] = value
 		}
 	}
-	if len(m) == 0 {
-		return cty.EmptyObjectVal
+	for _, f := range e.fields {
+		if !f.changed {
+			continue
+		}
+		value := cty.NilVal
+		if f.reset {
+			if f.HasDefault {
+				value = f.Default
+			}
+		} else {
+			value = editorValue(f.editor)
+			// Empty collections in the UI represent the declared default.
+			if f.Optional && f.Type != nil && (f.Type.Kind == tftypes.KindMap || f.Type.Kind == tftypes.KindList || f.Type.Kind == tftypes.KindSet) && value != cty.NilVal && value.IsKnown() && !value.IsNull() && value.LengthInt() == 0 {
+				value = cty.NilVal
+				if f.HasDefault {
+					value = f.Default
+				}
+			}
+		}
+		if value == cty.NilVal {
+			delete(m, f.Name)
+		} else {
+			m[f.Name] = value
+		}
 	}
 	return cty.ObjectVal(m)
 }

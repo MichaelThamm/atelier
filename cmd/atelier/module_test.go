@@ -81,6 +81,44 @@ func TestParseModuleAddArgs_Var(t *testing.T) {
 	}
 }
 
+func TestParseModuleArgs_VarPaths(t *testing.T) {
+	cases := []struct {
+		pair    string
+		wantErr bool
+	}{
+		{"name=value", false},
+		{"labels.app/name=hello=world", false},
+		{"labels.123=value", false},
+		{"labels.a b=value", false},
+		{"settings.parent.child=", false},
+		{"名.键=value", false},
+		{".name=value", true},
+		{"name.=value", true},
+		{"name..child=value", true},
+		{"1name.child=value", true},
+		{"bad/name.child=value", true},
+		{"=value", true},
+		{"name.child", true},
+	}
+	for _, tc := range cases {
+		for _, separate := range []bool{true, false} {
+			args := []string{"url", "--var=" + tc.pair}
+			if separate {
+				args = []string{"url", "--var", tc.pair}
+			}
+			t.Run(strings.Join(args[1:], " "), func(t *testing.T) {
+				opts, err := parseModuleArgs(args)
+				if (err != nil) != tc.wantErr {
+					t.Fatalf("parseModuleArgs(%q) error = %v, wantErr %v", args, err, tc.wantErr)
+				}
+				if err == nil && !slices.Equal(opts.Vars, []string{tc.pair}) {
+					t.Errorf("Vars = %q, want %q", opts.Vars, tc.pair)
+				}
+			})
+		}
+	}
+}
+
 func TestVarsToMap_SplitsOnFirstEquals(t *testing.T) {
 	got := varsToMap([]string{"a=1", "url=http://h:1/x?y=z"})
 	if got["a"] != "1" {
@@ -130,6 +168,44 @@ func TestApplyVarFlags_VarWinsOverVarFile(t *testing.T) {
 	}
 	if v := state.Values["replicas"]; v.AsBigFloat().String() != "2" {
 		t.Errorf("replicas = %v, want 2 from the var-file", v)
+	}
+}
+
+func TestApplyVarFlags_DottedMapKey(t *testing.T) {
+	state := &wrapper.State{
+		Vars: []tfvars.Variable{{Name: "labels", Type: &tftypes.Type{
+			Kind: tftypes.KindMap, Element: &tftypes.Type{Kind: tftypes.KindString},
+		}}},
+		Values: map[string]cty.Value{"labels": cty.ObjectVal(map[string]cty.Value{"other": cty.StringVal("kept")})},
+	}
+	if err := applyVarFlags(state, t.TempDir(), "", "", nil, []string{"labels.app/name=value"}, false); err != nil {
+		t.Fatal(err)
+	}
+	labels := state.Values["labels"].AsValueMap()
+	if !labels["app/name"].RawEquals(cty.StringVal("value")) || !labels["other"].RawEquals(cty.StringVal("kept")) {
+		t.Errorf("labels = %v, want new key and existing sibling", labels)
+	}
+}
+
+func TestApplyVarFlags_PathErrorsAreFatalAndRootErrorsWarn(t *testing.T) {
+	state := &wrapper.State{Vars: []tfvars.Variable{{Name: "name", Type: &tftypes.Type{Kind: tftypes.KindString}}}}
+	stderr, err := captureStderr(t, func() error {
+		return applyVarFlags(state, t.TempDir(), "", "", nil, []string{"unknown=value", "name.child=value"}, false)
+	})
+	if err == nil || !strings.Contains(err.Error(), "name.child") {
+		t.Fatalf("expected a path error naming name.child, got %v", err)
+	}
+	if !strings.Contains(stderr, "warning:") || !strings.Contains(stderr, "unknown") {
+		t.Errorf("root warning missing from stderr: %q", stderr)
+	}
+}
+
+func TestApplyVarFlags_RootErrorRemainsWarning(t *testing.T) {
+	stderr, err := captureStderr(t, func() error {
+		return applyVarFlags(&wrapper.State{}, t.TempDir(), "", "", nil, []string{"unknown=value"}, false)
+	})
+	if err != nil || !strings.Contains(stderr, "warning:") || !strings.Contains(stderr, "unknown") {
+		t.Fatalf("got error %v and stderr %q, want warning only", err, stderr)
 	}
 }
 

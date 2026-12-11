@@ -158,17 +158,17 @@ func (s *ModelIdentity) Run(_ context.Context, pctx importer.PreflightContext) e
 		}
 		fmt.Fprintf(os.Stderr, "\nDerived model UUID %s from the live deployment.\n", uuid)
 	case ModelUUIDNoVariable:
-		// The UUID is known but there is nowhere recognised to put it. Import
-		// IDs still work (they come from each live object's identity), but the
-		// plan runs with the UUID unset — and modules that branch on it will
-		// then produce different resource addresses than the deployment has.
-		// Say so rather than let the consequence show up as mystery diffs.
 		fmt.Fprintf(os.Stderr,
 			"\nwarning: model UUID %s could not be placed in the wrapper.\n"+
-				"  Looked for a variable named `model` with a `uuid` field, or `model_uuid`.\n"+
-				"  Planning with it unset. If this module branches on the model UUID, set it\n"+
-				"  yourself (in the TUI, or --var <name>=...) and re-run; --dry-run shows the\n"+
-				"  effect without touching state.\n", uuid)
+				"  Looked for a writable `model` with a `uuid` field, or `model_uuid`.\n"+
+				"  Check the module's model input and any preserved expression. If the module\n"+
+				"  needs the UUID, set it yourself and re-run; --dry-run shows the effect\n"+
+				"  without touching state.\n", uuid)
+	case ModelUUIDIncomplete:
+		fmt.Fprintf(os.Stderr,
+			"\nwarning: model UUID %s could not be placed in the wrapper: the `model`\n"+
+				"  object is missing required attributes. Supply them and the UUID yourself\n"+
+				"  (in the TUI or with --var) and re-run.\n", uuid)
 	case ModelUUIDAlreadySet:
 		// Expected on a re-run or after the user set it; nothing to report.
 	}

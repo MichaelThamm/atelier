@@ -27,10 +27,8 @@ Concretely:
   `atelier apply charmed-spark --dir cos-lite` appends and deploys both from one
   state. `--dir` names the wrapper, so it need not be the CWD
   ([ADR-0044](adr/0044-dir-names-the-wrapper.md)).
-- **A re-runnable `atelier apply`.** Re-running the same command is idempotent, a
-  changed `--ref` re-points the block it finds, and a `--var` merges into that
-  block's existing values rather than reverting them to defaults
-  ([ADR-0050](adr/0050-tolerant-apply-converges.md)).
+- **A re-runnable `atelier apply`.** Re-running the same command is idempotent, a changed `--ref` re-points the block it finds, and `--var` updates the inputs it names without reverting the rest to defaults ([ADR-0050](adr/0050-tolerant-apply-converges.md)).
+- **Two `--var` forms in v1.** A whole-variable flag replaces an object or map; a dot-path flag updates one leaf while preserving its siblings. Both forms apply to `add`, `apply`, and `import`, alongside unchanged `--var-file` behavior ([ADR-0068](adr/0068-var-replaces-object-values.md), [ADR-0069](adr/0069-var-dot-paths.md)).
 - Two-pane TUI with type-appropriate widgets for `string`, `bool`, `number`,
   `object`, `map(string)`, `map(object)`, `list(string)`, `list(object)`,
   `set(...)`, and nullable scalars.
@@ -234,8 +232,8 @@ Two further reasons not to build it:
   convention is "consumer declares a URL variable, operator pastes the URL", and
   Atelier already carries that value across modules:
   `atelier apply cos-lite --dir stack`, then `atelier apply charmed-spark
-  --dir stack --var 'cos_offers={dashboard="admin/<model>.grafana-dashboards",…}'`,
-  with object overrides deep-merged ([ADR-0044](adr/0044-dir-names-the-wrapper.md)).
+  --dir stack --var 'cos_offers={dashboard="admin/<model>.grafana-dashboards",…}'`.
+  A whole-object `--var` replaces the value; a dot-path flag can update one offer without restating the others ([ADR-0068](adr/0068-var-replaces-object-values.md), [ADR-0069](adr/0069-var-dot-paths.md)).
   The missing actor is someone who can read both modules, which is the right
   home for that knowledge until the modules declare it.
 

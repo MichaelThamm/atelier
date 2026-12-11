@@ -279,7 +279,7 @@ func bootstrapVersions(opts BootstrapOptions, decls Declarations, rep *Report) e
 		if len(fields) == 0 {
 			continue
 		}
-		rpBody.SetAttributeValue(n, cty.ObjectVal(fields))
+		rpBody.SetAttributeRaw(n, TokensForValue(cty.ObjectVal(fields)))
 	}
 	if err := os.WriteFile(path, hclwrite.Format(file.Bytes()), 0o644); err != nil {
 		return err
@@ -324,7 +324,7 @@ func bootstrapProviders(opts BootstrapOptions, decls Declarations, rep *Report) 
 		body := block.Body()
 		for _, attr := range p.Attributes {
 			if !attr.Value.IsNull() && attr.Value.Type() != cty.NilType {
-				body.SetAttributeValue(attr.Name, attr.Value)
+				body.SetAttributeRaw(attr.Name, TokensForValue(attr.Value))
 			}
 		}
 	}

@@ -41,7 +41,7 @@ func RenderTFVarsValues(vars []tfvars.Variable, values map[string]cty.Value) []b
 		if writeVal == cty.NilVal {
 			continue
 		}
-		body.SetAttributeValue(v.Name, writeVal)
+		body.SetAttributeRaw(v.Name, TokensForValue(writeVal))
 	}
 	return hclwrite.Format(file.Bytes())
 }

@@ -3,6 +3,7 @@ package juju
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -560,6 +561,48 @@ func TestModelIdentity_WritesModelUUIDIntoWrapper(t *testing.T) {
 	}
 	if !strings.Contains(string(main), uuid) {
 		t.Errorf("main.tf does not carry the derived UUID:\n%s", main)
+	}
+}
+
+func TestModelIdentity_warnsForIncompleteModel(t *testing.T) {
+	const uuid = "b62cdacf-9e9b-4e35-8c5e-e334930e2b02"
+	dir := t.TempDir()
+	ws := &wrapper.State{
+		Dir:             dir,
+		ModuleBlockName: "example",
+		Source:          "./module",
+		Vars:            []tfvars.Variable{mustVar(t, "model", `object({name = string, uuid = string})`, cty.NilVal, false)},
+	}
+	config := map[string]string{}
+	pctx := importer.PreflightContext{
+		Dir: dir, WrapperState: ws, Config: config, QueryConfig: map[string]string{"model_uuid": uuid},
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	original := os.Stderr
+	os.Stderr = w
+	defer func() { os.Stderr = original }()
+	runErr := (&ModelIdentity{}).Run(context.Background(), pctx)
+	w.Close()
+	os.Stderr = original
+	out, err := io.ReadAll(r)
+	if err != nil || runErr != nil {
+		t.Fatalf("run: %v, read stderr: %v", runErr, err)
+	}
+	if !strings.Contains(string(out), "missing required attributes") {
+		t.Fatalf("missing warning: %s", out)
+	}
+	if _, ok := ws.Values["model"]; ok {
+		t.Fatal("wrote incomplete model")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "main.tf")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected main.tf: %v", err)
+	}
+	if config["model_uuid"] != uuid {
+		t.Fatal("UUID unavailable for import IDs")
 	}
 }
 

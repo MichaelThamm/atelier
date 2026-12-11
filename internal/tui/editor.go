@@ -174,15 +174,21 @@ func newEditor(v *tfvars.Variable, current cty.Value) Editor {
 	case tftypes.KindNumber:
 		return newNumberEditor(v, current)
 	case tftypes.KindList, tftypes.KindSet:
-		// A scalar collection edits as HCL lines, the same as a nested
-		// map(string). A composite one still has no faithful widget.
-		if isScalarKind(v.Type.Element) {
+		if v.Type.Element != nil && v.Type.Element.Kind == tftypes.KindString {
 			return newLineEditor(v, current)
+		}
+		if v.Type.Element != nil && v.Type.Element.Kind == tftypes.KindNumber {
+			return newNumberLineEditor(v, current)
 		}
 		return newCollectionReadOnly(v, current)
 	case tftypes.KindMap:
-		if v.Type.Element != nil && v.Type.Element.Kind == tftypes.KindObject {
-			return newMapObjectEditor(v, current)
+		if v.Type.Element != nil {
+			switch v.Type.Element.Kind {
+			case tftypes.KindObject:
+				return newMapObjectEditor(v, current)
+			case tftypes.KindNumber, tftypes.KindBool:
+				return newCollectionReadOnly(v, current)
+			}
 		}
 		return newMapEditor(v, current)
 	case tftypes.KindObject:
@@ -208,15 +214,17 @@ type readOnlyEditor struct {
 func (e *readOnlyEditor) Update(msg tea.Msg) (Editor, tea.Cmd) { return e, nil }
 func (e *readOnlyEditor) View() string                         { return styleDescription.Render(e.text) }
 
-// newCollectionReadOnly renders a list or set without offering to edit it,
-// showing what is currently set. Atelier has no faithful widget for these yet,
-// and a lossy one is worse than none: a previous widget stringified each
-// element with cty's GoString, so a list(object) came back as list(string) and
-// one keystroke rewrote the user's wrapper.
+// newCollectionReadOnly renders collections the available widgets cannot edit
+// faithfully, without reporting a lossy value back to the model.
 func newCollectionReadOnly(v *tfvars.Variable, current cty.Value) Editor {
 	tag := "List"
-	if v != nil && v.Type != nil && v.Type.Kind == tftypes.KindSet {
-		tag = "Set"
+	if v != nil && v.Type != nil {
+		switch v.Type.Kind {
+		case tftypes.KindSet:
+			tag = "Set"
+		case tftypes.KindMap:
+			tag = "Map"
+		}
 	}
 	n := 0
 	if current != cty.NilVal && !current.IsNull() && current.IsKnown() {

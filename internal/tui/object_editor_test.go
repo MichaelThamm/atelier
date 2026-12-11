@@ -150,10 +150,11 @@ func TestObjectEditor_arrowsDontLeakToSubEditor(t *testing.T) {
 	// On string field, arrow keys should move the cursor, NOT type "up"
 	// or "down" into the string buffer.
 	oe = drive(t, oe, "down")
-	val := oe.CurrentValue().AsValueMap()["app_name"]
+	val := editorValue(oe.fields[0].editor)
 	if val.AsString() != "alertmanager" {
 		t.Errorf("string field changed after navigation: %v", val.GoString())
 	}
+	assertObjectValue(t, oe.CurrentValue(), cty.EmptyObjectVal)
 }
 
 func TestObjectEditor_collectionFields_swallowsKeys(t *testing.T) {
@@ -166,25 +167,16 @@ func TestObjectEditor_collectionFields_swallowsKeys(t *testing.T) {
 	// the map stays empty (current behaviour: collection editing inside an
 	// object is not yet wired).
 	oe = drive(t, oe, "a", "a", "a")
-	val := oe.CurrentValue().AsValueMap()["storage_directives"]
+	val := editorValue(oe.fields[oe.cursor].editor)
 	if val.LengthInt() != 0 {
 		t.Errorf("collection field absorbed key presses; got %d entries", val.LengthInt())
 	}
+	assertObjectValue(t, oe.CurrentValue(), cty.EmptyObjectVal)
 }
 
-func TestObjectEditor_currentValue_propagatesAllFields(t *testing.T) {
+func TestObjectEditor_currentValue_preservesAbsentFields(t *testing.T) {
 	oe := objectEditorOf(t, alertmanagerLikeVar(t))
-	val := oe.CurrentValue()
-	if !val.Type().IsObjectType() {
-		t.Fatalf("CurrentValue not object: %v", val.GoString())
-	}
-	m := val.AsValueMap()
-	// Every declared field should be present.
-	for _, want := range []string{"app_name", "constraints", "units", "trust", "storage_directives", "config"} {
-		if _, ok := m[want]; !ok {
-			t.Errorf("field %q missing from CurrentValue", want)
-		}
-	}
+	assertObjectValue(t, oe.CurrentValue(), cty.EmptyObjectVal)
 }
 
 func TestObjectEditor_view_marksFocusedRow(t *testing.T) {
