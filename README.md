@@ -150,10 +150,12 @@ For the common "I only want this module running" case, `atelier apply` does the
 directory named after the module, writes the wrapper, initialises it, and runs
 `terraform apply`.
 
+Set `MODEL_UUID` to the UUID of an existing Juju model, then run:
+
 ```bash
 atelier apply \
   https://github.com/canonical/observability-stack.git \
-  --module terraform/cos-lite --var model_uuid=<MODEL_UUID>
+  --module terraform/cos-lite --var "model.uuid=$MODEL_UUID"
 ```
 
 At a terminal it uses Terraform's **interactive** apply, so you review the plan
@@ -249,20 +251,31 @@ atelier add https://github.com/canonical/observability-stack.git \
 cd cos
 ```
 
-`--var` sets a single input directly and wins over any `--var-file`:
+`--var` sets a single input directly and wins over any `--var-file`. Set `MODEL_UUID` to the UUID of an existing Juju model:
 
 ```bash
 atelier add https://github.com/canonical/observability-stack.git \
   --module terraform/cos-lite \
   --var-file no-ingress \
-  --var 'model={uuid="<MODEL_UUID>"}' < /dev/null
+  --var "model={uuid=\"$MODEL_UUID\"}" < /dev/null
 ```
 
-A `--var` replaces the whole value, objects and maps included. A key you leave
-out is not kept from the bundle; it falls back to the module's default, which is
-usually `true` for an `ingress` toggle. To turn on only Alertmanager ingress,
-name every component:
-`--var-file no-ingress --var 'ingress={alertmanager=true,catalogue=false,grafana=false,loki=false,opentelemetry_collector=false,prometheus=false}'`.
+Use a dot path to change one object attribute or map key without replacing its siblings. For example, this enables Alertmanager ingress while keeping the other values from the bundle:
+
+```bash
+atelier add https://github.com/canonical/observability-stack.git \
+  --module terraform/cos-lite \
+  --var-file no-ingress \
+  --var ingress.alertmanager=true < /dev/null
+```
+
+A whole-variable flag such as `--var 'ingress={alertmanager=true}'` still replaces the entire value. Omitted map keys are dropped, and omitted object attributes take their declared defaults where applicable. Paths use the current wrapper or preset value, or the module default when neither supplies one. Missing or null intermediate objects and maps are created, using any non-null optional default that Terraform would apply. Leaf values use their declared types.
+
+Paths can traverse only declared object and map types, not dynamically typed `any` values. On `import`, paths require an Atelier wrapper. An invalid or unresolved path returns an error and stops the command without applying the override or running `terraform apply`, including for unknown variables or attributes, invalid leaf values, and non-object/map intermediates. Fresh bootstrap may already have written files. An unresolved wrapper expression is preserved; replace the whole variable explicitly if that is what you intend. An unknown name or invalid value in a whole-variable flag is warned about and skipped.
+
+Path segments are literal and can include slashes or digits, for example `--var 'labels.team/name=ops'`. Empty map keys and keys containing a literal dot or `=` cannot be expressed as path segments. Use a whole-variable flag with an HCL object or map for those keys.
+
+All `--var` flags run after `--var-file`. Overlapping keys are applied in sorted order, with parents before children, regardless of flag order. If the exact same key is repeated, its last value wins.
 
 Names resolve against your walk-up `atelier.presets/` bundles first, then the
 module repo's presets; a local path is also accepted. `--list-var-files` prints
@@ -325,7 +338,7 @@ atelier add \
   --var-file no-ingress < /dev/null
 ```
 
-**Import an existing deployment into that shape:**
+**Import an existing deployment into that shape:** Set `MODEL_UUID` to the UUID of the deployed Juju model.
 
 ```bash
 atelier import juju \
@@ -333,8 +346,8 @@ atelier import juju \
   --source https://github.com/canonical/observability-stack.git \
   --module terraform/cos-lite \
   --var-file no-ingress \
-  --var 'model={uuid="<MODEL_UUID>"}' \
-  --query-var model_uuid=<MODEL_UUID>
+  --var "model.uuid=$MODEL_UUID" \
+  --query-var "model_uuid=$MODEL_UUID"
 ```
 
 `--dir` creates the directory if it does not exist, so importing into a fresh
@@ -399,10 +412,11 @@ that matched but whose import ID could not be built, which a later
 
 Driving a deployment from a script is then two steps: declare the wrapper, then
 apply it. Because `apply` converges on the block it finds, the same invocation is
-safe to re-run, so a CI retry needs no `git diff` check first.
+safe to re-run, so a CI retry needs no `git diff` check first. Set `MODEL_UUID`
+to the UUID of an existing Juju model in the job's environment.
 
 ```python
-import json, subprocess
+import json, os, subprocess
 from pathlib import Path
 
 def atelier(*args, cwd="."):
@@ -426,7 +440,7 @@ atelier("add", COS_REPO, "--module", "terraform/cos-lite",
 # Deploy it, and deploy it again on every later run of the job. Both converge on
 # the same block; --var sets the inputs it names and leaves the rest alone.
 atelier("apply", COS_REPO, "--module", "terraform/cos-lite",
-    "--dir", "stack", "--var", "model_uuid=...")
+    "--dir", "stack", "--var", f"model.uuid={os.environ['MODEL_UUID']}")
 
 print(Path("stack/main.tf").read_text())   # the wrapper is yours to read
 ```

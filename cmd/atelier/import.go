@@ -48,7 +48,10 @@ Options:
   --no-depth             Full clone instead of the default shallow clone.
   --dir PATH             Target directory (created when missing).
   --type T               Restrict the query to this list-resource type; repeatable.
-  --var KEY=VALUE        Set a module input; repeatable.
+  --var KEY=VALUE        Set an input or nested path (e.g. workers.read.size).
+                         Repeatable. Dot paths cannot address keys containing
+                         dots or '='; quote spaces. Nested paths require an
+                         Atelier wrapper.
   --var-file PATH|NAME   Seed values from a .tfvars bundle; repeatable. Requires
                          --source.
   --list-var-files       Print the .tfvars bundles the module can use and exit.
@@ -169,13 +172,10 @@ func runImport(args []string) error {
 			case "--var-file":
 				varFiles = append(varFiles, val)
 			case "--var":
-				k, v, ok := strings.Cut(val, "=")
-				if !ok || k == "" {
-					return fmt.Errorf("--var expects KEY=VALUE, got %q", val)
-				}
-				if err := validateVarKey(k); err != nil {
+				if err := validateVarPair(val); err != nil {
 					return err
 				}
+				k, v, _ := strings.Cut(val, "=")
 				config[k] = v
 			case "--query-var":
 				k, v, ok := strings.Cut(val, "=")
@@ -209,13 +209,10 @@ func runImport(args []string) error {
 			varFiles = append(varFiles, strings.TrimPrefix(a, "--var-file="))
 		case strings.HasPrefix(a, "--var="):
 			kv := strings.TrimPrefix(a, "--var=")
-			k, v, ok := strings.Cut(kv, "=")
-			if !ok || k == "" {
-				return fmt.Errorf("--var expects KEY=VALUE, got %q", kv)
-			}
-			if err := validateVarKey(k); err != nil {
+			if err := validateVarPair(kv); err != nil {
 				return err
 			}
+			k, v, _ := strings.Cut(kv, "=")
 			config[k] = v
 		case strings.HasPrefix(a, "--query-var="):
 			kv := strings.TrimPrefix(a, "--query-var=")
@@ -363,8 +360,14 @@ func runImport(args []string) error {
 	// supplied on the command line is just as good a source for the query as
 	// one already in main.tf.
 	if wrapperState != nil {
-		for _, w := range wrapper.ApplyVarOverrides(wrapperState, config) {
-			fmt.Fprintln(os.Stderr, "warning:", w)
+		if err := applyVarOverrides(wrapperState, config); err != nil {
+			return err
+		}
+	} else if !listOnly {
+		for _, k := range slices.Sorted(maps.Keys(config)) {
+			if strings.Contains(k, ".") {
+				return fmt.Errorf("--var %s: nested paths require an Atelier wrapper; use --source or import into an existing wrapper", k)
+			}
 		}
 	}
 
@@ -424,6 +427,10 @@ func runImport(args []string) error {
 			}
 		}
 	}
+
+	// Dotted paths have already been applied to the wrapper, not to Terraform
+	// root variables. Passing them to terraform query as -var would be invalid.
+	removeVarPaths(config)
 
 	opts := importer.Options{
 		Dir:             dir,
@@ -1194,10 +1201,18 @@ func configAttrNames(lr importer.ListResource) string {
 	return strings.Join(names, ", ")
 }
 
-// hclIdentRe matches valid HCL identifiers: [a-zA-Z_][a-zA-Z0-9_-]*.
+func removeVarPaths(config map[string]string) {
+	for k := range config {
+		if strings.Contains(k, ".") {
+			delete(config, k)
+		}
+	}
+}
+
+// hclIdentRe matches the identifiers accepted for --query-var.
 var hclIdentRe = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_-]*$`)
 
-// validateVarKey checks that a --var key is a valid HCL identifier.
+// validateVarKey checks that a --query-var key is a top-level identifier.
 func validateVarKey(k string) error {
 	if !hclIdentRe.MatchString(k) {
 		return fmt.Errorf("--var key %q is not a valid identifier (must match [a-zA-Z_][a-zA-Z0-9_-]*)", k)
