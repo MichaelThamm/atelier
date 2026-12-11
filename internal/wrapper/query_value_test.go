@@ -19,6 +19,11 @@ func TestExplicitValueIsEffective(t *testing.T) {
 		{"extra field dropped", `object({region=string})`, `{region="west",extra="x"}`, false},
 		{"primitive coercion", `object({region=string})`, `{region=1}`, false},
 		{"map representation", `map(string)`, `{region="west"}`, true},
+		{"set order is irrelevant", `object({region=string,zones=set(string)})`, `{region="old",zones=["z","a"]}`, true},
+		{"set already sorted", `object({region=string,zones=set(string)})`, `{region="old",zones=["a","z"]}`, true},
+		{"set duplicates collapse", `object({region=string,zones=set(string)})`, `{region="old",zones=["a","a"]}`, false},
+		{"nested set order", `map(set(number))`, `{zones=[2,1]}`, true},
+		{"set of objects order", `set(object({x=number}))`, `[{x=2},{x=1}]`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			typ, err := tftypes.ParseTypeExpr(tc.typ)

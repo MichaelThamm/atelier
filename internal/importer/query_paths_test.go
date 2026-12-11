@@ -50,6 +50,30 @@ func TestDottedQuerySelectionAndSafety(t *testing.T) {
 	}
 }
 
+func TestDottedQuerySetOrderDoesNotForceQueryVar(t *testing.T) {
+	typ, err := tftypes.ParseTypeExpr(`object({region=string, zones=set(string)})`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flags := map[string]string{"settings": `{region="old", zones=["z","a"]}`, "settings.region": "new"}
+	state := &wrapper.State{Vars: []tfvars.Variable{{Name: "settings", Type: typ}}}
+	if _, err := wrapper.ApplyVarOverrides(state, flags); err != nil {
+		t.Fatal(err)
+	}
+	selected := []ListResource{{ConfigAttrs: []ConfigAttr{{Name: "settings", Type: cty.Object(map[string]cty.Type{
+		"region": cty.String, "zones": cty.Set(cty.String),
+	})}}}}
+	query := map[string]string{"settings": flags["settings"]}
+	if _, _, err := prepareDottedQueryVars(selected, Options{WrapperState: state, VarOverrides: flags}, query); err != nil {
+		t.Fatalf("an explicit set written out of order must not require --query-var: %v", err)
+	}
+	for _, want := range []string{`"new"`, `"a"`, `"z"`} {
+		if !strings.Contains(query["settings"], want) {
+			t.Fatalf("query value %s is missing %s", query["settings"], want)
+		}
+	}
+}
+
 func TestQueryValueTypeRejectsCoercion(t *testing.T) {
 	value := cty.ObjectVal(map[string]cty.Value{"for": cty.StringVal("x"), "zcount": cty.NumberIntVal(1)})
 	if _, ok := queryValueType(value, cty.Map(cty.String)); ok {
