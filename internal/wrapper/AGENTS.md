@@ -24,7 +24,7 @@ first; this file only adds what is local to the package.
   lives only in `sparse.go`. Do not re-derive "should this be emitted?"
   anywhere else; call `ShouldEmit`.
 - **Value application lives only in `apply.go`.** Converting a string to a
-  variable's declared type, deep-merging object overrides, and reading a
+  variable's declared type, applying `--var` overrides, and reading a
   `.tfvars` bundle against the schema are all here; the CLI and TUI call these
   rather than re-deriving them.
 - **The wrapper is the durable artifact** ([ADR-0001](../../docs/adr/0001-wrapper-as-durable-artifact.md)).

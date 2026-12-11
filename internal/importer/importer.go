@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/hashicorp/hcl/v2/hclparse"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	tfjson "github.com/hashicorp/terraform-json"
+	"github.com/zclconf/go-cty/cty"
 
 	"github.com/MichaelThamm/atelier/internal/tfexec"
 	"github.com/MichaelThamm/atelier/internal/wrapper"
@@ -145,15 +147,20 @@ type Options struct {
 	// Types restricts import to these list-resource types. Empty selects
 	// every list resource the provider(s) declare.
 	Types []string
-	// Config holds shared config values threaded to every selected list block
-	// that accepts them, e.g. {"model_uuid": "<uuid>"}. Keys become query
-	// variables; values are passed via -var at query time.
+	// Config holds module inputs and derived values for provider steps and IDs.
+	// It may include inherited values and must not be passed to terraform query.
 	Config map[string]string
+	// QueryInputs holds explicit module flags allowed in query arguments.
+	QueryInputs map[string]string
 	// QueryConfig holds query-engine-specific config values that are only
 	// used by `terraform query` and never written to main.tf. For example,
 	// the Juju provider's list resources require `model_uuid` to know which
 	// model to query, but this is not a module input variable.
 	QueryConfig map[string]string
+	// VarOverrides contains the original --var flags, including dotted paths.
+	VarOverrides map[string]string
+	// ExplicitQueryConfig distinguishes user query flags from provider defaults.
+	ExplicitQueryConfig map[string]string
 	// QueryFile overrides the generated query filename (DefaultQueryFile).
 	QueryFile string
 	// DryRun stops after writing the imports artifact and previewing the plan.
@@ -194,6 +201,10 @@ type Options struct {
 	// so post-import steps can access variable declarations without re-reading
 	// from disk. Nil when --source was not used.
 	WrapperState *wrapper.State
+	// PersistWrapper writes the prepared wrapper after query safety checks.
+	PersistWrapper bool
+	// WrapperBefore is the main.tf content read before discovery.
+	WrapperBefore []byte
 	// Verbose enables detailed match-debug output on stderr. When false
 	// (the default) the importer prints only high-level progress messages.
 	Verbose bool
@@ -375,10 +386,67 @@ func Generate(ctx context.Context, opts Options) (_ *Result, rerr error) {
 	// connection failure) are always fatal.
 	active := selected
 	var live []tfexec.LiveResource
-	// Merge Config and QueryConfig for query operations. Config holds module
-	// inputs that may also be needed by list blocks (e.g. s3_endpoint).
-	// QueryConfig holds query-engine-only values (e.g. model_uuid for Juju).
-	queryVars := mergeMaps(opts.Config, opts.QueryConfig)
+	// Only explicit module flags and query inputs may reach Terraform here;
+	// Config also contains inherited values for provider steps and IDs.
+	queryVars := mergeMaps(opts.QueryInputs, opts.QueryConfig)
+	{
+		inherited := map[string]bool{}
+		for key := range opts.Config {
+			inherited[key] = true
+		}
+		if opts.WrapperState != nil {
+			for _, v := range opts.WrapperState.Vars {
+				value, ok := opts.WrapperState.VariableValue(v.Name)
+				if ok && value != cty.NilVal && value.IsKnown() && !value.IsNull() && value.Type() == cty.String {
+					inherited[v.Name] = true
+				}
+			}
+			for _, raw := range opts.WrapperState.UnknownAttrs {
+				if opts.WrapperState.FindVar(raw.Name) != nil {
+					inherited[raw.Name] = true
+				}
+			}
+		}
+		keys := make([]string, 0, len(inherited))
+		for key := range inherited {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			if _, supplied := queryVars[key]; supplied || strings.Contains(key, ".") {
+				continue
+			}
+			for _, lr := range selected {
+				if len(lr.ConfigAttrs) == 0 || lr.HasConfigAttr(key) {
+					return nil, fmt.Errorf("query argument %s comes from the wrapper or a var-file; supply --query-var %s=VALUE explicitly", key, key)
+				}
+			}
+		}
+	}
+	for key := range queryVars {
+		if strings.Contains(key, ".") {
+			delete(queryVars, key)
+		}
+	}
+	queryTypes, redacted, err := prepareDottedQueryVars(selected, opts, queryVars)
+	if err != nil {
+		return nil, err
+	}
+	if opts.PersistWrapper {
+		if opts.WrapperState == nil {
+			return nil, fmt.Errorf("cannot write wrapper: wrapper state is missing")
+		}
+		current, err := os.ReadFile(filepath.Join(opts.Dir, wrapper.MainTF))
+		if err != nil {
+			return nil, fmt.Errorf("read main.tf after discovery: %w", err)
+		}
+		if !bytes.Equal(current, opts.WrapperBefore) {
+			return nil, fmt.Errorf("main.tf changed during discovery; rerun import to preserve your changes")
+		}
+		if err := opts.WrapperState.Write(); err != nil {
+			return nil, fmt.Errorf("write values to main.tf: %w", err)
+		}
+	}
 	// Keep the first, complete rendering. The retry loop below prunes the list
 	// blocks that errored, so the file left on disk at the end no longer
 	// contains them — and a pruned file cannot reproduce the failure it was
@@ -402,11 +470,11 @@ func Generate(ctx context.Context, opts Options) (_ *Result, rerr error) {
 			return fmt.Errorf("%w\n\nQuery file kept: %s", wrapped, res.QueryFilePath)
 		}
 		return fmt.Errorf("%w\n\nQuery file kept for reproduction: %s\n  terraform query%s",
-			wrapped, res.QueryFilePath, varArgs(queryVars))
+			wrapped, res.QueryFilePath, varArgsRedacted(queryVars, redacted))
 	}
 	for {
 		existingVars := ExistingVars(opts.Dir)
-		render := RenderQueryFile(active, queryVars, existingVars...)
+		render := renderQueryFile(active, queryVars, queryTypes, existingVars)
 		if fullRender == nil {
 			fullRender = render
 		}

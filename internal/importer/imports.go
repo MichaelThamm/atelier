@@ -149,6 +149,20 @@ func varArgs(vars map[string]string) string {
 	return sb.String()
 }
 
+// varArgsRedacted avoids reporting values reconstructed from wrapper state.
+func varArgsRedacted(vars map[string]string, redacted map[string]bool) string {
+	if len(redacted) == 0 {
+		return varArgs(vars)
+	}
+	safe := maps.Clone(vars)
+	for k := range redacted {
+		if _, ok := safe[k]; ok {
+			safe[k] = "'<redacted>'"
+		}
+	}
+	return varArgs(safe)
+}
+
 // BuildImportIDs turns matched live objects into the address→import-ID set to
 // import, and reports the matches it could not resolve.
 //

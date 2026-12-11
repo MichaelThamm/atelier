@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -48,7 +49,10 @@ Options:
   --no-depth             Full clone instead of the default shallow clone.
   --dir PATH             Target directory (created when missing).
   --type T               Restrict the query to this list-resource type; repeatable.
-  --var KEY=VALUE        Set a module input; repeatable.
+  --var KEY=VALUE        Set an input or nested path (e.g. workers.read.size).
+                         Repeatable. Dot paths cannot address keys containing
+                         dots or '='; quote spaces. Nested paths require an
+                         Atelier wrapper.
   --var-file PATH|NAME   Seed values from a .tfvars bundle; repeatable. Requires
                          --source.
   --list-var-files       Print the .tfvars bundles the module can use and exit.
@@ -169,13 +173,10 @@ func runImport(args []string) error {
 			case "--var-file":
 				varFiles = append(varFiles, val)
 			case "--var":
-				k, v, ok := strings.Cut(val, "=")
-				if !ok || k == "" {
-					return fmt.Errorf("--var expects KEY=VALUE, got %q", val)
-				}
-				if err := validateVarKey(k); err != nil {
+				if err := validateVarPair(val); err != nil {
 					return err
 				}
+				k, v, _ := strings.Cut(val, "=")
 				config[k] = v
 			case "--query-var":
 				k, v, ok := strings.Cut(val, "=")
@@ -209,13 +210,10 @@ func runImport(args []string) error {
 			varFiles = append(varFiles, strings.TrimPrefix(a, "--var-file="))
 		case strings.HasPrefix(a, "--var="):
 			kv := strings.TrimPrefix(a, "--var=")
-			k, v, ok := strings.Cut(kv, "=")
-			if !ok || k == "" {
-				return fmt.Errorf("--var expects KEY=VALUE, got %q", kv)
-			}
-			if err := validateVarKey(k); err != nil {
+			if err := validateVarPair(kv); err != nil {
 				return err
 			}
+			k, v, _ := strings.Cut(kv, "=")
 			config[k] = v
 		case strings.HasPrefix(a, "--query-var="):
 			kv := strings.TrimPrefix(a, "--query-var=")
@@ -323,6 +321,17 @@ func runImport(args []string) error {
 	// so the directory has a proper Terraform root to import into.
 	var wrapperState *wrapper.State
 	var cloneDir, srcModulePath string
+	var originalMain []byte
+	var originalMainExists bool
+	if sourceArg != "" || !listOnly {
+		var err error
+		originalMain, err = os.ReadFile(filepath.Join(dir, wrapper.MainTF))
+		if err == nil {
+			originalMainExists = true
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("read main.tf before loading wrapper: %w", err)
+		}
+	}
 	if sourceArg != "" {
 		var err error
 		dir, wrapperState, cloneDir, srcModulePath, err = setupSourceModule(ctx, dir, sourceArg, moduleArg, refArg, depth)
@@ -363,10 +372,19 @@ func runImport(args []string) error {
 	// supplied on the command line is just as good a source for the query as
 	// one already in main.tf.
 	if wrapperState != nil {
-		for _, w := range wrapper.ApplyVarOverrides(wrapperState, config) {
-			fmt.Fprintln(os.Stderr, "warning:", w)
+		if err := applyVarOverrides(wrapperState, config); err != nil {
+			return err
+		}
+	} else if !listOnly {
+		for _, k := range slices.Sorted(maps.Keys(config)) {
+			if strings.Contains(k, ".") {
+				return fmt.Errorf("--var %s: nested paths require an Atelier wrapper; use --source or import into an existing wrapper", k)
+			}
 		}
 	}
+
+	explicitConfig := maps.Clone(config)
+	explicitQueryConfig := maps.Clone(queryConfig)
 
 	// Resolve the provider before writing the wrapper: its QueryDefaults can
 	// supply an identity the target already records (e.g. the Juju model UUID),
@@ -393,9 +411,10 @@ func runImport(args []string) error {
 		applyQueryDefaults(queryConfig, defaults)
 	}
 
-	// Persist the wrapper values this run added or changed. Terraform must see
-	// them through main.tf rather than the temporary .auto.tfvars, which cannot
-	// represent complex types correctly.
+	// Prepare the wrapper values before discovery, but persist only after query
+	// safety checks have passed.
+	var needsWrite bool
+	var wrapperBefore []byte
 	if wrapperState != nil {
 		// Seed unset module variables from like-named query variables, before
 		// anything runs. `terraform query` loads the root module, so it is the
@@ -413,30 +432,47 @@ func runImport(args []string) error {
 		}
 		// An adopted wrapper with nothing to persist stays byte-for-byte as the
 		// user left it; --source mode still writes unconditionally, as before.
-		needsWrite := sourceArg != "" || len(varFiles) > 0 || len(config) > 0 || len(seeded) > 0
+		needsWrite = sourceArg != "" || len(varFiles) > 0 || len(config) > 0 || len(seeded) > 0
 		// Propagate wrapper values back into config so that downstream
 		// consumers (e.g. the provider's import-ID builder, which looks up
 		// model_uuid in opts.Config) can see them, not just --var flags.
 		mergeWrapperStateIntoConfig(wrapperState, config)
 		if needsWrite {
-			if err := wrapperState.Write(); err != nil {
-				return fmt.Errorf("write values to main.tf: %w", err)
+			if originalMainExists {
+				wrapperBefore = originalMain
+			} else {
+				var err error
+				wrapperBefore, err = os.ReadFile(filepath.Join(dir, wrapper.MainTF))
+				if err != nil {
+					return fmt.Errorf("read main.tf before discovery: %w", err)
+				}
 			}
 		}
 	}
 
+	// Dotted paths have already been applied to the wrapper, not to Terraform
+	// root variables. Passing them to terraform query as -var would be invalid.
+	removeVarPaths(config)
+	queryInputs := maps.Clone(explicitConfig)
+	removeVarPaths(queryInputs)
+
 	opts := importer.Options{
-		Dir:             dir,
-		Provider:        provider,
-		ProviderVersion: provVersion,
-		SkipInit:        noInit,
-		Strict:          strict,
-		Verbose:         verbose,
-		DryRun:          dryRun,
-		Types:           types,
-		Config:          config,
-		QueryConfig:     queryConfig,
-		WrapperState:    wrapperState,
+		Dir:                 dir,
+		Provider:            provider,
+		ProviderVersion:     provVersion,
+		SkipInit:            noInit,
+		Strict:              strict,
+		Verbose:             verbose,
+		DryRun:              dryRun,
+		Types:               types,
+		Config:              config,
+		QueryInputs:         queryInputs,
+		QueryConfig:         queryConfig,
+		VarOverrides:        explicitConfig,
+		ExplicitQueryConfig: explicitQueryConfig,
+		WrapperState:        wrapperState,
+		PersistWrapper:      needsWrite,
+		WrapperBefore:       wrapperBefore,
 		// A payload is the one reader that can act on "would a later apply
 		// change anything?", so it pays for the extra plan; the text report
 		// does not ask the question.
@@ -472,6 +508,18 @@ func runImport(args []string) error {
 			strings.Join(supported, ", "), describeProviders(detected))
 	}
 	if listOnly {
+		if needsWrite {
+			current, err := os.ReadFile(filepath.Join(dir, wrapper.MainTF))
+			if err != nil {
+				return fmt.Errorf("read main.tf before write: %w", err)
+			}
+			if !bytes.Equal(current, wrapperBefore) {
+				return fmt.Errorf("main.tf changed while loading the wrapper; rerun import to preserve your changes")
+			}
+			if err := wrapperState.Write(); err != nil {
+				return fmt.Errorf("write values to main.tf: %w", err)
+			}
+		}
 		stop := startSpinner("Preparing provider and reading schema…")
 		res, err := importer.Discover(ctx, opts)
 		stop()
@@ -957,6 +1005,16 @@ func seedFromQueryVars(state *wrapper.State, queryConfig map[string]string) []st
 		if v == nil {
 			continue // not a module input; nothing to do
 		}
+		wired := false
+		for _, raw := range state.UnknownAttrs {
+			if raw.Name == name {
+				wired = true
+				break
+			}
+		}
+		if wired {
+			continue
+		}
 		if cur, ok := state.VariableValue(name); ok && cur != cty.NilVal && !cur.IsNull() {
 			continue // already set — leave the user's value alone
 		}
@@ -1194,10 +1252,18 @@ func configAttrNames(lr importer.ListResource) string {
 	return strings.Join(names, ", ")
 }
 
-// hclIdentRe matches valid HCL identifiers: [a-zA-Z_][a-zA-Z0-9_-]*.
+func removeVarPaths(config map[string]string) {
+	for k := range config {
+		if strings.Contains(k, ".") {
+			delete(config, k)
+		}
+	}
+}
+
+// hclIdentRe matches the identifiers accepted for --query-var.
 var hclIdentRe = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_-]*$`)
 
-// validateVarKey checks that a --var key is a valid HCL identifier.
+// validateVarKey checks that a --query-var key is a top-level identifier.
 func validateVarKey(k string) error {
 	if !hclIdentRe.MatchString(k) {
 		return fmt.Errorf("--var key %q is not a valid identifier (must match [a-zA-Z_][a-zA-Z0-9_-]*)", k)
