@@ -370,7 +370,16 @@ Flags:
   variable of the same name and leaves it unset, that input is seeded from it,
   so the same value never has to be given twice. For Juju, the model UUID is
   supplied automatically when the wrapper or existing state records it; the
-  flag is needed only when neither does.
+  flag is needed only when neither does. When a dotted override targets a parent
+  accepted by a selected list resource, import passes the updated parent to the
+  query only if it can reconstruct it entirely from explicit `--var` flags. Otherwise
+  it stops and asks for an explicit `--query-var` for that parent. An explicit
+  query variable wins. Import does not reconstruct inherited wrapper values or
+  defaults into query arguments or diagnostics. Terraform diagnostics may include
+  explicitly supplied query values. A selected list resource accepting a string
+  inherited only from the wrapper, a variable default, or a var-file requires an
+  explicit `--query-var`; unrelated inherited values are not sent to the query.
+  The Juju model UUID derived by the provider remains automatic. These checks happen after schema discovery but before changes to an existing wrapper are written. If an existing root variable would alter the reconstructed value through type conversion or defaults, import asks for an explicit `--query-var` instead. For an explicit query value for that dotted parent, Terraform applies the root variable's normal conversions and defaults, but import rejects fields that its declared object type would discard. Defaults applied within Terraform are not added to the command arguments. A fresh bootstrap may already have written its initial files.
 - `--var-file <path|name>` — seed values from a `.tfvars` file (repeatable): a
   local path, a walk-up `atelier.presets/` bundle, or a name committed to the
   module repo.
@@ -694,7 +703,7 @@ exactly like any other `--var-file`.
   - `--var name.path=value` updates the named leaf of an object or map, preserving siblings. Each literal path segment names an object attribute or map key; segments may contain slashes or digits. The leaf is converted using its declared type. A missing or null intermediate object or map is created, using a declared non-null optional default when Terraform would apply one. List, set, tuple, scalar, and dynamically typed (`any`) intermediates cannot be traversed. Empty map keys and keys containing a literal dot or `=` cannot be expressed as path segments; use a whole-variable flag with an HCL object or map instead.
   - The base is the effective value from the existing wrapper, then any `--var-file` values, or the module default when no value was supplied. An unresolved expression needed for a path update is not replaced or treated as a missing value: the command fails and the expression is preserved. A whole-variable flag can replace it explicitly.
   - Overrides are processed in sorted key order, not command-line order. A parent is applied before its descendants, so a child refines a whole-variable or intermediate replacement regardless of flag order. When the same exact key is repeated, its last flag wins before sorting. For example, `--var ingress.alertmanager=true --var 'ingress={alertmanager=false,grafana=false}'` sets Alertmanager to `true` and Grafana to `false`.
-  - `import` requires an Atelier wrapper (existing or created with `--source`) for dotted paths. An invalid dotted path, including an unknown variable or object attribute, a non-object/map intermediate, an invalid leaf value, or an unresolved expression needed for the update, returns an error and the override is not applied. Creating a missing intermediate does not bypass required fields or Terraform validation. A `map(any)` update that would change a sibling through type coercion is rejected. A whole-variable `--var` with an unknown name or invalid value remains a warning and is skipped.
+  - `import` requires an Atelier wrapper (existing or created with `--source`) for dotted paths. An invalid dotted path, including an unknown variable or object attribute, a non-object/map intermediate, an invalid leaf value, or an unresolved expression needed for the update, returns an error. The command fails without applying the override or running `terraform apply`; fresh bootstrap may already have written files. Creating a missing intermediate does not bypass required fields or Terraform validation. A `map(any)` update that would change a sibling through type coercion is rejected. A whole-variable `--var` with an unknown name or invalid value remains a warning and is skipped.
 - An attribute a `--var-file` does not fit — an undeclared name or a
   type-mismatched value — is skipped with a warning; `--strict` makes those
   binding problems fatal. Object/tuple values are not type-checked (Atelier's
@@ -1306,11 +1315,7 @@ library to preserve formatting and any user-added comments. The rules for
 - **Optional variables** (variables with a `default`): emitted only if the
   current value differs from the default.
 
-This rule applies recursively for `object` types with `optional(T, default)`
-fields: each field is emitted only if it differs from its `optional()` default,
-unless it has no default (a `optional(T)` form without a second argument),
-in which case it inherits Terraform's zero-value behaviour and Atelier treats
-it as optional with the zero value as default.
+For object fields, Atelier omits an optional field when Terraform would fill in the same `optional()` default. An `optional(T)` field without a second argument defaults to `null`, so an explicitly supplied empty string, `false`, or empty collection is not treated as null. Required object fields remain in an emitted object. The TUI still handles empty collections as described in §8.3.
 
 ### 10.2 Round-trip and hand-editing
 

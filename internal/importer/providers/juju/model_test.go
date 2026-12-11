@@ -90,16 +90,22 @@ func TestInjectModelUUID_noMatchingVar(t *testing.T) {
 	}
 }
 
-func TestInjectModelUUID_emptyNameFallsBackToZero(t *testing.T) {
-	s := &wrapper.State{
-		Vars: []tfvars.Variable{
-			mustVar(t, "model", `object({name = string, uuid = string})`, cty.EmptyObjectVal, true),
-		},
-	}
-	InjectModelUUID(s, "abc", "")
-	uv := s.Values["model"].AsValueMap()
-	if uv["name"].AsString() != "" {
-		t.Errorf("model.name = %q, want empty when name arg is empty", uv["name"].AsString())
+func TestInjectModelUUID_missingRequiredFields(t *testing.T) {
+	for _, tc := range []struct {
+		name, typ, liveName string
+	}{
+		{"missing name", `object({name = string, uuid = string})`, ""},
+		{"missing another required field", `object({name = string, uuid = string, region = string})`, "live"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &wrapper.State{Vars: []tfvars.Variable{mustVar(t, "model", tc.typ, cty.NilVal, false)}}
+			if got := InjectModelUUID(s, "abc", tc.liveName); got != ModelUUIDIncomplete {
+				t.Fatalf("got %v, want ModelUUIDIncomplete", got)
+			}
+			if _, ok := s.Values["model"]; ok {
+				t.Fatal("incomplete model must not be written")
+			}
+		})
 	}
 }
 
@@ -185,6 +191,153 @@ func TestInjectModelUUID_preservesExistingFields(t *testing.T) {
 	}
 }
 
+func TestInjectModelUUID_preservesVariableDefault(t *testing.T) {
+	s := newCosLiteState(t, t.TempDir())
+	s.Vars[0].Default = cty.ObjectVal(map[string]cty.Value{
+		"name":        cty.StringVal("declared-name"),
+		"constraints": cty.StringVal("arch=arm64"),
+	})
+	if got := InjectModelUUID(s, "abc-123", "live-name"); got != ModelUUIDInjected {
+		t.Fatalf("got %v, want ModelUUIDInjected", got)
+	}
+	out, err := s.RenderMain()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"abc-123"`, `"declared-name"`, `"arch=arm64"`} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("missing %s in rendered output:\n%s", want, out)
+		}
+	}
+	if strings.Contains(string(out), `"live-name"`) {
+		t.Errorf("live name overwrote default:\n%s", out)
+	}
+}
+
+func TestInjectModelUUID_incompleteOverrideIsPreserved(t *testing.T) {
+	original := cty.ObjectVal(map[string]cty.Value{"region": cty.StringVal("west")})
+	s := &wrapper.State{
+		Vars:   []tfvars.Variable{mustVar(t, "model", `object({name = string, uuid = string, region = string})`, cty.NilVal, false)},
+		Values: map[string]cty.Value{"model": original},
+	}
+	if got := InjectModelUUID(s, "derived", ""); got != ModelUUIDIncomplete {
+		t.Fatalf("got %v, want ModelUUIDIncomplete", got)
+	}
+	if !s.Values["model"].RawEquals(original) {
+		t.Fatal("changed incomplete user value")
+	}
+}
+
+func TestInjectModelUUID_nullModelUsesEffectiveDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		nullable bool
+		wantName bool
+	}{
+		{"non-nullable", false, true},
+		{"nullable", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newCosLiteState(t, t.TempDir())
+			s.Vars[0].Nullable = tc.nullable
+			s.Vars[0].Default = cty.ObjectVal(map[string]cty.Value{
+				"uuid":        cty.StringVal("default-uuid"),
+				"name":        cty.StringVal("declared-name"),
+				"constraints": cty.StringVal("arch=arm64"),
+			})
+			s.Values["model"] = cty.NullVal(cty.DynamicPseudoType)
+			if got := InjectModelUUID(s, "derived", ""); got != ModelUUIDInjected {
+				t.Fatalf("got %v, want ModelUUIDInjected", got)
+			}
+			fields := s.Values["model"].AsValueMap()
+			if got := fields["uuid"].AsString(); got != "derived" {
+				t.Errorf("uuid = %q, want derived", got)
+			}
+			_, hasName := fields["name"]
+			_, hasConstraints := fields["constraints"]
+			if hasName != tc.wantName || hasConstraints != tc.wantName {
+				t.Fatalf("incorrect default siblings: %s", s.Values["model"].GoString())
+			}
+			if tc.wantName {
+				out, err := s.RenderMain()
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, want := range []string{`"derived"`, `"declared-name"`, `"arch=arm64"`} {
+					if !strings.Contains(string(out), want) {
+						t.Errorf("missing %s in rendered output:\n%s", want, out)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestInjectModelUUID_preservesPartialOverrideAndUnknownFields(t *testing.T) {
+	s := newCosLiteState(t, t.TempDir())
+	s.Vars[0].Default = cty.ObjectVal(map[string]cty.Value{"constraints": cty.StringVal("default")})
+	s.Values["model"] = cty.ObjectVal(map[string]cty.Value{
+		"legacy": cty.StringVal("keep"),
+	})
+	if got := InjectModelUUID(s, "abc", ""); got != ModelUUIDInjected {
+		t.Fatalf("got %v, want ModelUUIDInjected", got)
+	}
+	values := s.Values["model"].AsValueMap()
+	if values["legacy"].AsString() != "keep" {
+		t.Fatalf("lost extra field: %s", s.Values["model"].GoString())
+	}
+	if _, ok := values["constraints"]; ok {
+		t.Error("variable default must not be applied over a partial override")
+	}
+	out, err := s.RenderMain()
+	if err != nil || !strings.Contains(string(out), `"keep"`) {
+		t.Fatalf("lost extra field in output: %s, %v", out, err)
+	}
+}
+
+func TestInjectModelUUID_refusesUnknownModel(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value cty.Value
+		raw   bool
+	}{
+		{"reference", cty.NilVal, true},
+		{"unknown object", cty.UnknownVal(cty.DynamicPseudoType), false},
+		{"unknown uuid", cty.ObjectVal(map[string]cty.Value{"uuid": cty.UnknownVal(cty.String)}), false},
+		{"stale scalar", cty.StringVal("not an object"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newCosLiteState(t, t.TempDir())
+			if tc.raw {
+				s.UnknownAttrs = []wrapper.RawAttr{{Name: "model", RawExpr: []byte("local.model")}}
+			} else {
+				s.Values["model"] = tc.value
+			}
+			if got := InjectModelUUID(s, "abc", ""); got != ModelUUIDNoVariable {
+				t.Fatalf("got %v, want ModelUUIDNoVariable", got)
+			}
+			if tc.raw {
+				if _, ok := s.Values["model"]; ok {
+					t.Fatal("overwrote expression")
+				}
+			} else if !s.Values["model"].RawEquals(tc.value) {
+				t.Fatal("overwrote unknown model")
+			}
+		})
+	}
+}
+
+func TestInjectModelUUID_overridesDefaultUUID(t *testing.T) {
+	s := newCosLiteState(t, t.TempDir())
+	s.Vars[0].Default = cty.ObjectVal(map[string]cty.Value{"uuid": cty.StringVal("default")})
+	if got := InjectModelUUID(s, "derived", ""); got != ModelUUIDInjected {
+		t.Fatalf("got %v, want ModelUUIDInjected", got)
+	}
+	if got := s.Values["model"].GetAttr("uuid").AsString(); got != "derived" {
+		t.Fatalf("uuid = %q, want derived", got)
+	}
+}
+
 // A UUID the user chose explicitly must never be silently replaced by a
 // derived one.
 func TestInjectModelUUID_doesNotOverwriteExistingUUID(t *testing.T) {
@@ -213,6 +366,40 @@ func TestInjectModelUUID_doesNotOverwriteExistingModelUUIDString(t *testing.T) {
 	}
 }
 
+func TestInjectModelUUID_refusesUnknownDirectUUID(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  bool
+	}{
+		{"reference", true},
+		{"unknown value", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &wrapper.State{
+				ModuleBlockName: "example",
+				Source:          "./module",
+				Vars:            []tfvars.Variable{mustVar(t, "model_uuid", "string", cty.NilVal, false)},
+			}
+			if tc.raw {
+				s.UnknownAttrs = []wrapper.RawAttr{{Name: "model_uuid", RawExpr: []byte("local.model_uuid")}}
+			} else {
+				s.Values = map[string]cty.Value{"model_uuid": cty.UnknownVal(cty.String)}
+			}
+			if got := InjectModelUUID(s, "derived", ""); got != ModelUUIDNoVariable {
+				t.Fatalf("got %v, want ModelUUIDNoVariable", got)
+			}
+			if tc.raw {
+				out, err := s.RenderMain()
+				if err != nil || !strings.Contains(string(out), "local.model_uuid") || strings.Contains(string(out), "derived") {
+					t.Fatalf("lost expression: %s, %v", out, err)
+				}
+			} else if !s.Values["model_uuid"].RawEquals(cty.UnknownVal(cty.String)) {
+				t.Fatal("overwrote unknown UUID")
+			}
+		})
+	}
+}
+
 // An empty-string uuid means "unset", so injection should still fill it.
 func TestInjectModelUUID_fillsEmptyUUID(t *testing.T) {
 	s := newCosLiteState(t, t.TempDir())
@@ -225,11 +412,7 @@ func TestInjectModelUUID_fillsEmptyUUID(t *testing.T) {
 	}
 }
 
-// When no better value is available, a field must fall back to its own declared
-// default so the sparse writer prunes it. Falling back to the type's zero value
-// instead emitted noise the user never asked for — `name = ""` for a field
-// declared optional(string, "cos-lite") — which is also the shape COS-Lite's own
-// validation rejects when uuid is absent.
+// A missing name is left to Terraform's optional-field default.
 func TestInjectModelUUID_UnknownNameFallsBackToDeclaredDefault(t *testing.T) {
 	dir := t.TempDir()
 	s := newCosLiteState(t, dir)

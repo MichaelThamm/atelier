@@ -32,6 +32,55 @@ func ApplyVarOverrides(state *State, config map[string]string) ([]string, error)
 	return warnings, nil
 }
 
+// ExplicitVarOverrideValue reconstructs a variable from its explicit flags alone,
+// without consulting wrapper values or declared defaults. It reports false if
+// any flag cannot be applied.
+func ExplicitVarOverrideValue(v *tfvars.Variable, config map[string]string) (cty.Value, bool) {
+	if v == nil {
+		return cty.NilVal, false
+	}
+	if _, ok := config[v.Name]; !ok {
+		return cty.NilVal, false
+	}
+	decl := *v
+	decl.HasDefault = false
+	decl.Type = typeWithoutDefaults(v.Type)
+	state := &State{Vars: []tfvars.Variable{decl}}
+	flags := map[string]string{}
+	for key, value := range config {
+		if key == v.Name || strings.HasPrefix(key, v.Name+".") {
+			flags[key] = value
+		}
+	}
+	warnings, err := ApplyVarOverrides(state, flags)
+	value, ok := state.Values[v.Name]
+	return value, ok && len(warnings) == 0 && err == nil
+}
+
+func typeWithoutDefaults(t *tftypes.Type) *tftypes.Type {
+	if t == nil {
+		return nil
+	}
+	clone := *t
+	clone.Element = typeWithoutDefaults(t.Element)
+	if t.Attributes != nil {
+		clone.Attributes = make(map[string]*tftypes.ObjectAttr, len(t.Attributes))
+		for name, attr := range t.Attributes {
+			copy := *attr
+			copy.HasDefault = false
+			copy.Type = typeWithoutDefaults(attr.Type)
+			clone.Attributes[name] = &copy
+		}
+	}
+	if t.Tuple != nil {
+		clone.Tuple = make([]*tftypes.Type, len(t.Tuple))
+		for i, element := range t.Tuple {
+			clone.Tuple[i] = typeWithoutDefaults(element)
+		}
+	}
+	return &clone
+}
+
 func applyVarOverrides(state *State, config map[string]string) ([]string, []string) {
 	var warnings, pathErrors []string
 	for _, name := range slices.Sorted(maps.Keys(config)) {

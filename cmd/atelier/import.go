@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -320,6 +321,17 @@ func runImport(args []string) error {
 	// so the directory has a proper Terraform root to import into.
 	var wrapperState *wrapper.State
 	var cloneDir, srcModulePath string
+	var originalMain []byte
+	var originalMainExists bool
+	if sourceArg != "" || !listOnly {
+		var err error
+		originalMain, err = os.ReadFile(filepath.Join(dir, wrapper.MainTF))
+		if err == nil {
+			originalMainExists = true
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("read main.tf before loading wrapper: %w", err)
+		}
+	}
 	if sourceArg != "" {
 		var err error
 		dir, wrapperState, cloneDir, srcModulePath, err = setupSourceModule(ctx, dir, sourceArg, moduleArg, refArg, depth)
@@ -371,6 +383,9 @@ func runImport(args []string) error {
 		}
 	}
 
+	explicitConfig := maps.Clone(config)
+	explicitQueryConfig := maps.Clone(queryConfig)
+
 	// Resolve the provider before writing the wrapper: its QueryDefaults can
 	// supply an identity the target already records (e.g. the Juju model UUID),
 	// and seedFromQueryVars below then sees it.
@@ -396,9 +411,10 @@ func runImport(args []string) error {
 		applyQueryDefaults(queryConfig, defaults)
 	}
 
-	// Persist the wrapper values this run added or changed. Terraform must see
-	// them through main.tf rather than the temporary .auto.tfvars, which cannot
-	// represent complex types correctly.
+	// Prepare the wrapper values before discovery, but persist only after query
+	// safety checks have passed.
+	var needsWrite bool
+	var wrapperBefore []byte
 	if wrapperState != nil {
 		// Seed unset module variables from like-named query variables, before
 		// anything runs. `terraform query` loads the root module, so it is the
@@ -416,14 +432,20 @@ func runImport(args []string) error {
 		}
 		// An adopted wrapper with nothing to persist stays byte-for-byte as the
 		// user left it; --source mode still writes unconditionally, as before.
-		needsWrite := sourceArg != "" || len(varFiles) > 0 || len(config) > 0 || len(seeded) > 0
+		needsWrite = sourceArg != "" || len(varFiles) > 0 || len(config) > 0 || len(seeded) > 0
 		// Propagate wrapper values back into config so that downstream
 		// consumers (e.g. the provider's import-ID builder, which looks up
 		// model_uuid in opts.Config) can see them, not just --var flags.
 		mergeWrapperStateIntoConfig(wrapperState, config)
 		if needsWrite {
-			if err := wrapperState.Write(); err != nil {
-				return fmt.Errorf("write values to main.tf: %w", err)
+			if originalMainExists {
+				wrapperBefore = originalMain
+			} else {
+				var err error
+				wrapperBefore, err = os.ReadFile(filepath.Join(dir, wrapper.MainTF))
+				if err != nil {
+					return fmt.Errorf("read main.tf before discovery: %w", err)
+				}
 			}
 		}
 	}
@@ -431,19 +453,26 @@ func runImport(args []string) error {
 	// Dotted paths have already been applied to the wrapper, not to Terraform
 	// root variables. Passing them to terraform query as -var would be invalid.
 	removeVarPaths(config)
+	queryInputs := maps.Clone(explicitConfig)
+	removeVarPaths(queryInputs)
 
 	opts := importer.Options{
-		Dir:             dir,
-		Provider:        provider,
-		ProviderVersion: provVersion,
-		SkipInit:        noInit,
-		Strict:          strict,
-		Verbose:         verbose,
-		DryRun:          dryRun,
-		Types:           types,
-		Config:          config,
-		QueryConfig:     queryConfig,
-		WrapperState:    wrapperState,
+		Dir:                 dir,
+		Provider:            provider,
+		ProviderVersion:     provVersion,
+		SkipInit:            noInit,
+		Strict:              strict,
+		Verbose:             verbose,
+		DryRun:              dryRun,
+		Types:               types,
+		Config:              config,
+		QueryInputs:         queryInputs,
+		QueryConfig:         queryConfig,
+		VarOverrides:        explicitConfig,
+		ExplicitQueryConfig: explicitQueryConfig,
+		WrapperState:        wrapperState,
+		PersistWrapper:      needsWrite,
+		WrapperBefore:       wrapperBefore,
 		// A payload is the one reader that can act on "would a later apply
 		// change anything?", so it pays for the extra plan; the text report
 		// does not ask the question.
@@ -479,6 +508,18 @@ func runImport(args []string) error {
 			strings.Join(supported, ", "), describeProviders(detected))
 	}
 	if listOnly {
+		if needsWrite {
+			current, err := os.ReadFile(filepath.Join(dir, wrapper.MainTF))
+			if err != nil {
+				return fmt.Errorf("read main.tf before write: %w", err)
+			}
+			if !bytes.Equal(current, wrapperBefore) {
+				return fmt.Errorf("main.tf changed while loading the wrapper; rerun import to preserve your changes")
+			}
+			if err := wrapperState.Write(); err != nil {
+				return fmt.Errorf("write values to main.tf: %w", err)
+			}
+		}
 		stop := startSpinner("Preparing provider and reading schema…")
 		res, err := importer.Discover(ctx, opts)
 		stop()
@@ -963,6 +1004,16 @@ func seedFromQueryVars(state *wrapper.State, queryConfig map[string]string) []st
 		v := state.FindVar(name)
 		if v == nil {
 			continue // not a module input; nothing to do
+		}
+		wired := false
+		for _, raw := range state.UnknownAttrs {
+			if raw.Name == name {
+				wired = true
+				break
+			}
+		}
+		if wired {
+			continue
 		}
 		if cur, ok := state.VariableValue(name); ok && cur != cty.NilVal && !cur.IsNull() {
 			continue // already set — leave the user's value alone

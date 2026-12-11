@@ -8,22 +8,21 @@ import (
 	"github.com/MichaelThamm/atelier/internal/wrapper"
 )
 
-// ModelUUIDResult reports the outcome of InjectModelUUID. The three cases are
-// kept distinct because they demand different handling: an injection is worth
-// reporting, an already-set value is expected and silent, and a miss is a
-// problem the user needs to hear about.
+// ModelUUIDResult reports the outcome of InjectModelUUID so callers can report
+// writes and explain when injection was not possible.
 type ModelUUIDResult int
 
 const (
-	// ModelUUIDNoVariable means no variable matched a known model-UUID
-	// convention, so nothing was written. Callers should warn: the plan will be
-	// computed with the UUID unset.
+	// ModelUUIDNoVariable means no recognized variable could be updated safely.
+	// Callers should warn that the UUID was not injected.
 	ModelUUIDNoVariable ModelUUIDResult = iota
 	// ModelUUIDAlreadySet means the user had already chosen a model. Nothing
 	// was changed and nothing needs saying.
 	ModelUUIDAlreadySet
 	// ModelUUIDInjected means a value was written; the wrapper needs saving.
 	ModelUUIDInjected
+	// ModelUUIDIncomplete means the model object lacks a required attribute.
+	ModelUUIDIncomplete
 )
 
 // InjectModelUUID sets the model UUID (and optionally the model name) on the
@@ -58,39 +57,41 @@ func InjectModelUUID(s *wrapper.State, uuid, name string) ModelUUIDResult {
 		v.Type.Kind == tftypes.KindObject {
 		if attr, ok := v.Type.Attributes["uuid"]; ok && attr.Type != nil &&
 			attr.Type.Kind == tftypes.KindString {
-			// Start from whatever the user already has so their other fields
-			// survive; fall back to per-field defaults for the rest. The
-			// sparse writer prunes at-default fields on the way out, so this
-			// still renders as a minimal `model = { uuid = "..." }`.
-			existing := map[string]cty.Value{}
-			if cur, ok := s.Values["model"]; ok && cur != cty.NilVal &&
-				!cur.IsNull() && cur.Type().IsObjectType() {
-				existing = cur.AsValueMap()
+			if _, wired := s.WiredExpression("model"); wired {
+				return ModelUUIDNoVariable
 			}
-			if isNonEmptyString(existing["uuid"]) {
-				return ModelUUIDAlreadySet // user already chose a model
-			}
-
+			_, hasOverride := s.Values["model"]
 			fields := map[string]cty.Value{}
-			for _, fname := range v.Type.AttrOrder {
-				a := v.Type.Attributes[fname]
-				switch {
-				case fname == "uuid":
-					fields[fname] = cty.StringVal(uuid)
-				case existing[fname] != cty.NilVal:
-					fields[fname] = existing[fname]
-				case fname == "name" && name != "":
-					fields[fname] = cty.StringVal(name)
-				case a.HasDefault:
-					// Use the field's own declared default rather than the
-					// type's zero value, so the sparse writer recognises it as
-					// at-default and prunes it. Emitting a zero value instead
-					// writes noise the user never asked for (e.g. `name = ""`
-					// for a field declared `optional(string, "cos-lite")`), and
-					// can trip module validation that requires it non-empty.
-					fields[fname] = a.Default
-				default:
-					fields[fname] = tftypes.ZeroValue(a.Type)
+			cur, _ := s.VariableValue("model")
+			if cur != cty.NilVal && cur.IsKnown() && cur.IsNull() && !v.Nullable && v.HasDefault {
+				cur = v.Default
+				hasOverride = false
+			}
+			if cur != cty.NilVal && !cur.IsNull() {
+				if !cur.IsKnown() || (!cur.Type().IsObjectType() && !cur.Type().IsMapType()) {
+					return ModelUUIDNoVariable
+				}
+				for key, value := range cur.AsValueMap() {
+					fields[key] = value
+				}
+			}
+			if current, ok := fields["uuid"]; ok {
+				if !current.IsKnown() {
+					return ModelUUIDNoVariable
+				}
+				if hasOverride && isNonEmptyString(current) {
+					return ModelUUIDAlreadySet
+				}
+			}
+			fields["uuid"] = cty.StringVal(uuid)
+			if _, declared := v.Type.Attributes["name"]; declared && name != "" {
+				if _, present := fields["name"]; !present {
+					fields["name"] = cty.StringVal(name)
+				}
+			}
+			for key, attr := range v.Type.Attributes {
+				if _, present := fields[key]; !present && !attr.Optional {
+					return ModelUUIDIncomplete
 				}
 			}
 			s.EnsureValues()
@@ -102,8 +103,16 @@ func InjectModelUUID(s *wrapper.State, uuid, name string) ModelUUIDResult {
 	// Pattern 2: string variable named "model_uuid".
 	if v := s.FindVar("model_uuid"); v != nil && v.Type != nil &&
 		v.Type.Kind == tftypes.KindString {
-		if isNonEmptyString(s.Values["model_uuid"]) {
-			return ModelUUIDAlreadySet
+		if _, wired := s.WiredExpression("model_uuid"); wired {
+			return ModelUUIDNoVariable
+		}
+		if current, ok := s.Values["model_uuid"]; ok && current != cty.NilVal {
+			if !current.IsKnown() {
+				return ModelUUIDNoVariable
+			}
+			if isNonEmptyString(current) {
+				return ModelUUIDAlreadySet
+			}
 		}
 		s.EnsureValues()
 		s.Values["model_uuid"] = cty.StringVal(uuid)
