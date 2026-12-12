@@ -2,6 +2,7 @@ package gallery
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -34,7 +35,7 @@ func TestEntry_commands(t *testing.T) {
 
 func TestEntry_requiresAppendedToApply(t *testing.T) {
 	e := Entry{Name: "x", Requires: []string{"model_uuid", "s3_endpoint"}}
-	want := "atelier apply x --var model_uuid=<model_uuid> --var s3_endpoint=<s3_endpoint>"
+	want := "atelier apply x --var 'model_uuid=<model_uuid>' --var 's3_endpoint=<s3_endpoint>'"
 	if got := e.ApplyCommand(); got != want {
 		t.Errorf("ApplyCommand = %q, want %q", got, want)
 	}
@@ -42,6 +43,19 @@ func TestEntry_requiresAppendedToApply(t *testing.T) {
 	// values, and the entry's static presets must still be validated.
 	if got, want := e.ScaffoldCommand(), "atelier add x --strict --yes"; got != want {
 		t.Errorf("ScaffoldCommand = %q, want %q", got, want)
+	}
+}
+
+func TestApplyCommandShellQuotesValues(t *testing.T) {
+	e := Entry{Name: "x", Requires: []string{`grafana={units=1}`, `items=[{name="a b"}]`, `tricky=foo'$(printf injected)`, "model"}}
+	args := e.ApplyArgs()[3:]
+	command := strings.TrimPrefix(e.ApplyCommand(), "atelier apply x ")
+	out, err := exec.Command("sh", "-c", "set -- "+command+`; printf '%s\n' "$@"`).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(out), strings.Join(args, "\n")+"\n"; got != want {
+		t.Fatalf("shell arguments = %q, want %q", got, want)
 	}
 }
 
@@ -58,7 +72,7 @@ func TestEntry_requiresWithValueRendersDefault(t *testing.T) {
 	// A `name=value` requires entry carries a working default: it renders that
 	// value rather than a placeholder, and RequiresNames still reports the name.
 	e := Entry{Name: "x", Requires: []string{"storage_backend=storage-class", "model"}}
-	want := "atelier apply x --var storage_backend=storage-class --var model=<model>"
+	want := "atelier apply x --var storage_backend=storage-class --var 'model=<model>'"
 	if got := e.ApplyCommand(); got != want {
 		t.Errorf("ApplyCommand = %q, want %q", got, want)
 	}

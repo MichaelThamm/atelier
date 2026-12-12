@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -213,12 +212,9 @@ func ResolveAndClone(ctx context.Context, opts InitOptions) (cloneDir, resolvedS
 	return cloneDir, resolvedSHA, nil
 }
 
-// LoadRequiredVars clones the module at source/ref and returns the names of the
-// variables it declares without a default — the inputs a caller must supply.
-// `atelier gallery lint` uses it to check that a gallery entry covers every
-// required input. subdir selects the module within the repository (empty means
-// the root). The clone is temporary and removed on return.
-func LoadRequiredVars(ctx context.Context, source, ref, subdir string) ([]string, error) {
+// LoadModuleVars clones a module and reads its declared variables. The temporary
+// clone is removed on return.
+func LoadModuleVars(ctx context.Context, source, ref, subdir string) ([]tfvars.Variable, error) {
 	tmp, err := os.MkdirTemp("", "atelier-lint-")
 	if err != nil {
 		return nil, err
@@ -235,18 +231,7 @@ func LoadRequiredVars(ctx context.Context, source, ref, subdir string) ([]string
 	if err != nil {
 		return nil, err
 	}
-	vars, err := tfvars.LoadDir(filepath.Join(cloneDir, subdir))
-	if err != nil {
-		return nil, err
-	}
-	var required []string
-	for _, v := range vars {
-		if v.IsRequired() {
-			required = append(required, v.Name)
-		}
-	}
-	sort.Strings(required)
-	return required, nil
+	return tfvars.LoadDir(filepath.Join(cloneDir, subdir))
 }
 
 // PrepareState builds a wrapper.State from a clone directory, candidate

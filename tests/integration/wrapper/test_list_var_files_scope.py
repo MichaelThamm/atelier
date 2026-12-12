@@ -2,11 +2,8 @@
 # See LICENSE file for licensing details.
 """`--list-var-files` lists the bundles a module can use, not every bundled one.
 
-The gallery spans every product Atelier ships, so an unfiltered listing named
-ten presets for `cos-lite`, nine of which set inputs `cos-lite` does not
-declare. These pin that the listing is narrowed to the module on the command
-line, and that `--all` widens it back. Classic wrapper shape; runs in the fast
-tier (no Juju model).
+These tests pin that the listing is narrowed to the module on the command line,
+and that `--all` widens it back. Runs in the fast tier (no Juju model).
 """
 
 from helpers import atelier
@@ -19,7 +16,7 @@ def test_list_var_files_narrows_bundled_presets_to_the_module(tmp_path):
     # THEN a bundled preset that deploys cos-lite is offered
     assert "cos-lite-no-ingress" in result.stdout, result.stdout + result.stderr
     # AND presets for other products are not, though Atelier bundles them too
-    for unrelated in ("trino-defaults", "netbox-defaults", "spark-single-unit"):
+    for unrelated in ("cos-no-ingress", "spark-single-unit"):
         assert unrelated not in result.stdout, (
             f"{unrelated} should not be listed for cos-lite:\n{result.stdout}"
         )
@@ -49,7 +46,7 @@ def test_list_var_files_all_widens_to_every_bundled_preset(tmp_path):
     result = atelier("apply cos-lite --list-var-files --all", cwd=tmp_path)
 
     # THEN the bundles for other products come back
-    for other in ("trino-defaults", "netbox-defaults"):
+    for other in ("cos-no-ingress", "spark-single-unit"):
         assert other in result.stdout, f"--all should list {other}:\n{result.stdout}"
 
 

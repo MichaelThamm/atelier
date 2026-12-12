@@ -2,10 +2,7 @@
 
 ## Status
 
-Accepted — amends [ADR-0039](0039-composed-gallery-presets.md) and
-[ADR-0035](0035-bundled-module-gallery.md) (its per-verb list of the commands
-that accept an entry name). Its pinned-revision default is amended by
-[ADR-0055](0055-gallery-import-names-its-revision.md).
+Superseded by [ADR-0070](0070-explicit-gallery-inputs.md). This ADR amended [ADR-0039](0039-composed-gallery-presets.md) and [ADR-0035](0035-bundled-module-gallery.md); its pinned-revision default was amended by [ADR-0055](0055-gallery-import-names-its-revision.md).
 
 ## Context
 

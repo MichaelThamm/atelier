@@ -46,6 +46,11 @@ func TestSiteIndex_documentsBothEntryPoints(t *testing.T) {
 	if !strings.Contains(index, "TUI") {
 		t.Error("the quick start should say that `atelier add` opens the TUI")
 	}
+	for _, want := range []string{"without applying a preset automatically", "optional presets", "--var-file"} {
+		if !strings.Contains(index, want) {
+			t.Errorf("the quick start does not explain %q", want)
+		}
+	}
 }
 
 // The home page is hand-written rather than generated, so it needs the same

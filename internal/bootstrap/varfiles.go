@@ -202,9 +202,7 @@ func GalleryVarFilesFor(filter *ModuleFilter) []VarFile {
 		if filter != nil && !filter.Matches(e.Module, e.Subdir) {
 			continue
 		}
-		// An entry composes all of its presets and offers others for the user
-		// to opt into, and several entries may name the same bundle, so emit
-		// each one once.
+		// Several entries may offer the same bundle, so emit each one once.
 		for _, name := range e.AllPresets() {
 			if seen[name] {
 				continue

@@ -128,32 +128,22 @@ func pinIsRequired(e gallery.Entry) bool {
 	return false
 }
 
-// jujuArgs builds the variant command for an entry: the model is pinned to the
-// current one, and each remaining placeholder becomes a value the environment
-// supplies. An input with neither keeps the manifest's own default, or failing
-// that its placeholder.
+// jujuArgs starts with the gallery command, replacing model pins and known
+// placeholders while retaining its other suggested inputs.
 func jujuArgs(e gallery.Entry) []string {
-	pins := jujuModels[e.Name]
-
-	args := []string{"atelier", "apply", e.Name}
-	for _, r := range e.Requires {
-		name, value, hasValue := strings.Cut(r, "=")
+	args := e.ApplyArgs()
+	seen := make(map[string]bool)
+	for i := 3; i+1 < len(args); i += 2 {
+		name, value, _ := strings.Cut(args[i+1], "=")
+		seen[name] = true
 		if pin, ok := pinFor(e, name); ok {
-			args = append(args, "--var", pin)
-			continue
-		}
-		switch {
-		case !hasValue && jujuValues[name] != "":
-			args = append(args, "--var", name+"="+jujuValues[name])
-		case !hasValue:
-			args = append(args, "--var", name+"=<"+name+">")
-		default:
-			args = append(args, "--var", name+"="+value)
+			args[i+1] = pin
+		} else if value == "<"+name+">" && slices.Contains(e.Requires, name) && jujuValues[name] != "" {
+			args[i+1] = name + "=" + jujuValues[name]
 		}
 	}
-	// Add the pins the manifest does not already carry.
-	for _, p := range pins {
-		if !slices.Contains(e.RequiresNames(), pinVar(p)) {
+	for _, p := range jujuModels[e.Name] {
+		if !seen[pinVar(p)] {
 			args = append(args, "--var", p)
 		}
 	}
@@ -166,9 +156,15 @@ func jujuArgs(e gallery.Entry) []string {
 func jujuCommand(e gallery.Entry, indent string) string {
 	args := jujuArgs(e)
 	var b strings.Builder
-	b.WriteString(indent + strings.Join(args[:3], " "))
+	b.WriteString(indent + "atelier apply " + gallery.ShellQuote(args[2]))
 	for i := 3; i+1 < len(args); i += 2 {
-		b.WriteString(" \\\n" + indent + "  --var " + args[i+1])
+		arg := args[i+1]
+		name, _, _ := strings.Cut(arg, "=")
+		pin, pinned := pinFor(e, name)
+		if !(pinned && arg == pin) && !(slices.Contains(e.Requires, name) && jujuValues[name] != "" && arg == name+"="+jujuValues[name]) {
+			arg = gallery.ShellQuote(arg)
+		}
+		b.WriteString(" \\\n" + indent + "  --var " + arg)
 	}
 	return b.String()
 }

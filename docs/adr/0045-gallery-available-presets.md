@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — amends [ADR-0039](0039-composed-gallery-presets.md).
+Superseded by [ADR-0070](0070-explicit-gallery-inputs.md). This ADR amended [ADR-0039](0039-composed-gallery-presets.md).
 
 ## Context
 

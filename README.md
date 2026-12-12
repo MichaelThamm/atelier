@@ -196,23 +196,21 @@ atelier
 
 ## Presets
 
-A preset is a named `.tfvars` file: a bundle of variable values you apply in
-one action, then customise. Atelier finds them in two places:
+A preset is a named `.tfvars` file: a bundle of variable values you apply in one action, then customize. Atelier finds them in three places:
 
 - **Personal** bundles in an `atelier.presets/` directory, searched from the
   wrapper directory upwards (nearest wins), so one directory can serve several
   wrappers.
 - **Product** presets committed to the module repo, e.g.
   `terraform/cos/presets/single-unit.tfvars`.
+- **Gallery** presets bundled with Atelier and offered for a module.
 
 Atelier reads only Terraform-native `.tfvars` files, and only when you name
 them.
 
-Atelier also bundles a gallery of quick starts for real modules. Run `atelier
-gallery list` to see each module, its pinned ref, the presets it composes (if
-any), and the command to deploy it. An entry also lists the inputs it leaves to
-you, so you see them before running. `atelier gallery lint` checks that every
-entry covers the required inputs its module declares.
+Atelier also bundles a gallery of quick starts for real modules. Run `atelier gallery list` to see each module, its pinned ref, optional presets, and a suggested command with explicit inputs. `atelier gallery lint` checks that each entry's suggested inputs cover the module's required inputs.
+
+A gallery name alone does not supply variable values. If you previously relied on an automatically applied gallery preset, pass the values explicitly with `--var` or `--var-file`. Existing wrapper values are preserved unless you override them.
 
 A gallery name is a snapshot: each entry pins its module to a validated revision.
 `atelier add`/`apply` print the module and revision a name resolved to, so the
@@ -224,14 +222,9 @@ alias for both:
 atelier apply cos-lite --ref track/2   # the alias, at a revision you choose
 ```
 
-When you override the pin, the entry's composed presets are still applied, but
-they were validated against the pin, so Atelier says so — review them for the
-revision you chose, and supply any values the new revision needs with `--var` or
-`--var-file`.
+When you override the pin, review the suggested inputs for the revision you chose and supply any values it needs with `--var` or `--var-file`.
 
-`atelier apply <module> --list-var-files` lists both sources
-(source-labelled `[local]`/`[repo]`, with the description taken from each
-file's leading comment) and `--var-file <name>` applies one. In the TUI, `S`
+`atelier apply <module> --list-var-files` lists available bundles (labelled `[local]`, `[repo]`, or `[gallery]`, with the description taken from each file's leading comment), and `--var-file <name>` applies one. In the TUI, `S`
 saves the current non-default configuration as a new
 `atelier.presets/<name>.tfvars` in the wrapper directory.
 
@@ -291,7 +284,6 @@ atelier add https://github.com/canonical/observability-stack.git \
 [repo] no-ingress               terraform/cos/presets/no-ingress.tfvars
 [repo] s3-seaweedfs             terraform/cos/presets/s3-seaweedfs.tfvars
 [repo] single-unit              terraform/cos/presets/single-unit.tfvars
-[gallery] cos-grafana-single-unit  bundled with atelier
 [gallery] cos-no-ingress           bundled with atelier
 [gallery] cos-single-unit          bundled with atelier
 ```

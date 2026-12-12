@@ -12,21 +12,17 @@ import (
 // resolveModuleSource expands a gallery entry name into the options it stands
 // for (ADR-0035). A git URL or a local path is used as-is; a bare name that is
 // neither resolves against the bundled gallery. Explicit flags win over the
-// entry, and the entry's presets are composed ahead of any user --var-file so
-// the user's own bundle still wins (ADR-0039).
+// entry; presets and recommended inputs are never applied implicitly.
 func resolveModuleSource(opts *moduleOpts) error {
 	return resolveSource(opts, true)
 }
 
-// resolveImportSource is resolveModuleSource for `atelier import`, which takes
-// the entry's module, subdirectory and pinned ref but composes none of its
-// presets: an import must describe a deployment that already exists, and an
-// entry's preset describes what a good new one looks like.
+// resolveImportSource resolves a gallery name without applying its inputs.
 func resolveImportSource(opts *moduleOpts) error {
 	return resolveSource(opts, false)
 }
 
-func resolveSource(opts *moduleOpts, composePresets bool) error {
+func resolveSource(opts *moduleOpts, reportPinOverride bool) error {
 	entry, ok := galleryEntry(opts.Source)
 	if !ok {
 		if looksLikeSource(opts.Source) {
@@ -51,33 +47,8 @@ func resolveSource(opts *moduleOpts, composePresets bool) error {
 	// A gallery name is a snapshot, so always say what it resolved to. Nothing
 	// else in the run shows which revision a one-liner will deploy.
 	fmt.Fprintf(os.Stderr, "Gallery entry %s: %s\n", entry.Name, resolvedSourceLine(entry, opts, pinUsed))
-	if !pinUsed && composePresets {
+	if !pinUsed && reportPinOverride {
 		fmt.Fprintf(os.Stderr, "  --ref overrides the entry's pin %s.\n", entry.ShortRef())
-	}
-
-	if len(entry.Presets) == 0 {
-		return nil
-	}
-	// Name the presets either way. Composed, nothing else says which values the
-	// entry chose for the user; skipped, nothing else says the entry had any.
-	if composePresets {
-		opts.VarFiles = append(append([]string{}, entry.Presets...), opts.VarFiles...)
-		if pinUsed {
-			fmt.Fprintf(os.Stderr, "  Applying its bundled presets: %s\n", strings.Join(entry.Presets, ", "))
-		} else {
-			// The composed presets are the entry's validated scenario at its
-			// pin; the user chose another revision, so flag them for review
-			// rather than applying them as if they still described it.
-			fmt.Fprintf(os.Stderr,
-				"  Applying its bundled presets: %s (validated against pin %s; review them for %s).\n",
-				strings.Join(entry.Presets, ", "), entry.ShortRef(), opts.Ref)
-		}
-	} else {
-		fmt.Fprintf(os.Stderr,
-			"Using %s's module and revision; not applying its presets: %s\n"+
-				"  An import matches what is already deployed, so supply any values that\n"+
-				"  describe it yourself with --var or --var-file.\n",
-			entry.Name, strings.Join(entry.Presets, ", "))
 	}
 	return nil
 }

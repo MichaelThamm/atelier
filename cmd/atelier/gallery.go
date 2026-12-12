@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -8,6 +9,8 @@ import (
 
 	"github.com/MichaelThamm/atelier/internal/bootstrap"
 	"github.com/MichaelThamm/atelier/internal/gallery"
+	"github.com/MichaelThamm/atelier/internal/tfvars"
+	"github.com/MichaelThamm/atelier/internal/wrapper"
 )
 
 const galleryUsage = `Usage:
@@ -18,22 +21,20 @@ const galleryUsage = `Usage:
                                                entry, for scripts and CI.
   atelier gallery requires <name>
                                                Print the inputs an entry leaves to the user (a Juju model
-                                               UUID, S3 credentials), one per line, as --var arguments.
-                                               An entry written name=value supplies a working default.
+                                               UUID, S3 credentials), one per line.
+                                               An entry written name=value is a suggested value.
                                                Used by the gallery check.
   atelier gallery lint
                                                Clone each entry's pinned module and check that every
-                                               required input (a variable with no default) is covered by
-                                               the entry's presets or requires. Exits non-zero on drift.
+                                               required input is covered, suggested values fit, and offered
+                                               presets bind to the module. Exits non-zero on drift.
 
 Examples:
   atelier gallery list
   atelier gallery requires cos-lite
 `
 
-// runGallery dispatches the `atelier gallery` subcommand. The gallery is
-// Atelier's curated set of module quick starts; a preset is a `.tfvars` bundle
-// (ADR-0031), which a gallery entry may name — an entry composes all of them.
+// runGallery dispatches the `atelier gallery` subcommand.
 func runGallery(args []string) error {
 	if helpRequested(args, galleryUsage) {
 		return nil
@@ -74,23 +75,33 @@ func runGalleryLint(args []string) error {
 
 	failures := 0
 	for _, e := range entries {
-		required, err := bootstrap.LoadRequiredVars(ctx, e.Module, e.Ref, e.Subdir)
+		vars, err := bootstrap.LoadModuleVars(ctx, e.Module, e.Ref, e.Subdir)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", e.Name, err)
 			failures++
 			continue
 		}
-		uncovered, stale, err := e.Coverage(required)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "%s: %v\n", e.Name, err)
-			failures++
-			continue
+		var required, declared []string
+		for _, v := range vars {
+			declared = append(declared, v.Name)
+			if v.IsRequired() {
+				required = append(required, v.Name)
+			}
 		}
-		if len(uncovered) == 0 && len(stale) == 0 {
+		uncovered, stale := e.Coverage(required, declared)
+		presetErr := lintGalleryPresets(e, vars)
+		valueErr := lintGalleryRecommendations(e, vars)
+		if len(uncovered) == 0 && len(stale) == 0 && presetErr == nil && valueErr == nil {
 			fmt.Printf("%s  ok (%d required input(s))\n", e.Name, len(required))
 			continue
 		}
 		failures++
+		if presetErr != nil {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", e.Name, presetErr)
+		}
+		if valueErr != nil {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", e.Name, valueErr)
+		}
 		if len(uncovered) > 0 {
 			fmt.Printf("%s  uncovered required input(s): %s\n", e.Name, strings.Join(uncovered, ", "))
 		}
@@ -102,6 +113,49 @@ func runGalleryLint(args []string) error {
 		return fmt.Errorf("gallery lint: %d entry/entries need attention", failures)
 	}
 	return nil
+}
+
+// lintGalleryRecommendations uses the same conversion as --var, but treats
+// skipped values as errors so validation cannot silently test a default instead.
+func lintGalleryRecommendations(entry gallery.Entry, vars []tfvars.Variable) error {
+	values := map[string]string{}
+	for _, item := range entry.Requires {
+		name, value, hasValue := strings.Cut(item, "=")
+		if hasValue {
+			if _, exists := values[name]; exists {
+				return fmt.Errorf("duplicate recommendation for %q", name)
+			}
+			values[name] = value
+		}
+	}
+	state := &wrapper.State{Vars: vars}
+	warnings, err := wrapper.ApplyVarOverrides(state, values)
+	if err != nil {
+		return err
+	}
+	if len(warnings) > 0 {
+		return fmt.Errorf("invalid recommendation: %s", strings.Join(warnings, "; "))
+	}
+	return nil
+}
+
+// lintGalleryPresets checks each opt-in independently, without applying it.
+func lintGalleryPresets(entry gallery.Entry, vars []tfvars.Variable) error {
+	var problems []error
+	for _, name := range entry.AvailablePresets {
+		path, ok := gallery.PresetPath(name)
+		if !ok {
+			problems = append(problems, fmt.Errorf("preset %q is unavailable", name))
+			continue
+		}
+		diags, err := wrapper.LintTFVars(path, vars)
+		if err != nil {
+			problems = append(problems, fmt.Errorf("preset %q: %w", name, err))
+		} else if !diags.Empty() {
+			problems = append(problems, fmt.Errorf("preset %q: unknown keys %v; type mismatches %v", name, diags.Unknown, diags.Mismatched))
+		}
+	}
+	return errors.Join(problems...)
 }
 
 func runGalleryList(args []string) error {
@@ -142,9 +196,6 @@ func renderGallery(w io.Writer, entries []gallery.Entry, commands bool) error {
 		}
 		fmt.Fprintf(w, "%s  %s\n", e.Name, e.Description)
 		fmt.Fprintf(w, "    %s\n", moduleRef(e))
-		if len(e.Presets) > 0 {
-			fmt.Fprintf(w, "    presets: %s\n", strings.Join(e.Presets, ", "))
-		}
 		if len(e.AvailablePresets) > 0 {
 			fmt.Fprintf(w, "    optional: %s\n", strings.Join(e.AvailablePresets, ", "))
 		}
@@ -173,13 +224,13 @@ func writeCommand(w io.Writer, e gallery.Entry) {
 	fmt.Fprintf(w, "    %s", head)
 	rest := args[3:]
 	for i := 0; i+1 < len(rest); i += 2 {
-		fmt.Fprintf(w, " \\\n        %s %s", rest[i], rest[i+1])
+		fmt.Fprintf(w, " \\\n        %s %s", rest[i], gallery.ShellQuote(rest[i+1]))
 	}
 	fmt.Fprintln(w)
 }
 
 // runGalleryRequires prints, one per line, the inputs an entry leaves to the
-// user (ADR-0039). An entry written `name=value` carries a working default and
+// user. An entry written `name=value` carries a suggestion and
 // is printed verbatim, so `gallery-check` can pass it straight to `--var`. It is
 // a machine-readable helper for the check, which fills the bare names with
 // placeholders so it can validate an entry whose module declares

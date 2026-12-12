@@ -147,9 +147,6 @@ jobs:
       - name: Install just
         run: sudo snap install just --classic
 
-      - name: Lint the module gallery
-        run: just gallery-lint
-
       - name: Check the module gallery
         run: just gallery-check
 

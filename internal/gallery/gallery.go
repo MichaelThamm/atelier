@@ -9,6 +9,7 @@
 package gallery
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -16,7 +17,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -28,8 +28,7 @@ var manifestJSON []byte
 //go:embed presets
 var presetsFS embed.FS
 
-// Entry is one gallery quick start. Presets is optional: a module that deploys
-// with its defaults needs none.
+// Entry is one gallery quick start.
 type Entry struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
@@ -39,22 +38,13 @@ type Entry struct {
 	// Block is the explicit HCL block name (`--as`), for a module whose
 	// candidate directory gives a poor derived name (e.g. `product`).
 	Block string `json:"block,omitempty"`
-	// Presets are `.tfvars` bundle names in presets/, without the suffix. They
-	// are composed: an entry applies all of them, in order (later wins), as its
-	// curated default scenario. A module that deploys with its defaults needs
-	// none.
-	Presets []string `json:"presets,omitempty"`
-	// AvailablePresets are bundles the entry offers but does not compose. The
-	// user opts in with `--var-file`, and they surface in `--list-var-files` and
-	// the TUI picker. Declaring them here rather than leaving them unreferenced
-	// keeps the module association, so `gallery-check` can bind each against
-	// this entry's module instead of letting it drift unchecked.
+	// AvailablePresets are bundled `.tfvars` files the user can opt into with
+	// `--var-file`. Each is checked against this entry's pinned module.
 	AvailablePresets []string `json:"available_presets,omitempty"`
 	// Requires lists inputs the entry leaves to the user — deployment-specific
 	// values such as a Juju model UUID or S3 credentials. An entry is either a
-	// bare name (rendered as `--var name=<name>`) or `name=value`, which both
-	// renders a working default and gives the gallery check a value that
-	// satisfies the variable's type and validation rules.
+	// bare name (rendered as `--var name=<name>`) or `name=value`, an explicit
+	// recommendation rendered in the command and checked against the module.
 	Requires []string `json:"requires,omitempty"`
 }
 
@@ -85,14 +75,28 @@ func (e Entry) RequiresNames() []string {
 	return out
 }
 
-// AllPresets returns every preset the entry offers, composed ones first.
+// AllPresets returns every preset the entry offers.
 func (e Entry) AllPresets() []string {
-	return append(append([]string{}, e.Presets...), e.AvailablePresets...)
+	return append([]string{}, e.AvailablePresets...)
 }
 
-// ApplyCommand renders the user-facing command as a single line.
+// ShellQuote renders one argument without shell expansion.
+func ShellQuote(arg string) string {
+	if arg != "" && strings.IndexFunc(arg, func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || strings.ContainsRune("_@%+=:,./-", r))
+	}) == -1 {
+		return arg
+	}
+	return "'" + strings.ReplaceAll(arg, "'", "'\\''") + "'"
+}
+
+// ApplyCommand renders the user-facing command as a single shell line.
 func (e Entry) ApplyCommand() string {
-	return strings.Join(e.ApplyArgs(), " ")
+	args := e.ApplyArgs()
+	for i, arg := range args {
+		args[i] = ShellQuote(arg)
+	}
+	return strings.Join(args, " ")
 }
 
 // ShortRef is the pinned ref shortened for display. The full ref stays in the
@@ -105,10 +109,9 @@ func (e Entry) ShortRef() string {
 }
 
 // ScaffoldCommand renders the non-applying form CI runs: scaffold the entry by
-// name, failing on any preset binding problem. Required inputs the gallery
-// cannot supply are omitted, so the entry's static preset is still validated.
+// name. Required inputs are supplied separately by the check.
 func (e Entry) ScaffoldCommand() string {
-	return "atelier add " + e.Name + " --strict --yes"
+	return "atelier add " + ShellQuote(e.Name) + " --strict --yes"
 }
 
 // Find returns the entry with this name.
@@ -130,7 +133,12 @@ func Find(name string) (Entry, bool) {
 // read rather than producing a partial list.
 func List() ([]Entry, error) {
 	var entries []Entry
-	if err := json.Unmarshal(manifestJSON, &entries); err != nil {
+	if !json.Valid(manifestJSON) {
+		return nil, fmt.Errorf("gallery manifest: invalid JSON")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(manifestJSON))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&entries); err != nil {
 		return nil, fmt.Errorf("gallery manifest: %w", err)
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
@@ -147,6 +155,10 @@ func validate(entries []Entry) error {
 		switch {
 		case e.Name == "":
 			return fmt.Errorf("gallery manifest: entry with empty name")
+		case strings.IndexFunc(e.Name, func(r rune) bool {
+			return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-')
+		}) >= 0:
+			return fmt.Errorf("gallery manifest: invalid entry name %q", e.Name)
 		case seen[e.Name]:
 			return fmt.Errorf("gallery manifest: duplicate name %q", e.Name)
 		case e.Module == "":
@@ -160,17 +172,9 @@ func validate(entries []Entry) error {
 			}
 			referenced[p] = true
 		}
-		// A preset in both lists would be applied on every run and also read as
-		// an opt-in, so its status would depend on which list a reader checked
-		// first. Reject rather than pick one.
-		for _, p := range e.Presets {
-			if slices.Contains(e.AvailablePresets, p) {
-				return fmt.Errorf("gallery manifest: %q lists preset %q as both composed and available", e.Name, p)
-			}
-		}
 		seen[e.Name] = true
 	}
-	// An embedded preset no entry claims — composed or available — would never
+	// An embedded preset no entry claims would never
 	// be exercised by `gallery-check`, so it could rot unnoticed.
 	files, err := presetsFS.ReadDir("presets")
 	if err != nil {

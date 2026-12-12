@@ -2,7 +2,11 @@ package main
 
 import (
 	"bytes"
+	"strings"
 	"testing"
+
+	"github.com/MichaelThamm/atelier/internal/tftypes"
+	"github.com/MichaelThamm/atelier/internal/tfvars"
 
 	"github.com/MichaelThamm/atelier/internal/gallery"
 )
@@ -41,10 +45,48 @@ func TestRenderGallery_wrapsRequires(t *testing.T) {
 	want := "loki-operators  Loki\n" +
 		"    https://example.com/l  @abcdef012345\n" +
 		"    atelier apply loki-operators \\\n" +
-		"        --var model_uuid=<model_uuid> \\\n" +
-		"        --var s3_endpoint=<s3_endpoint>\n"
+		"        --var 'model_uuid=<model_uuid>' \\\n" +
+		"        --var 's3_endpoint=<s3_endpoint>'\n"
 	if got := buf.String(); got != want {
 		t.Errorf("renderGallery:\n%q\nwant:\n%q", got, want)
+	}
+}
+
+func TestLintGalleryRecommendationsRejectsSkippedValues(t *testing.T) {
+	vars := []tfvars.Variable{{Name: "replicas", Type: &tftypes.Type{Kind: tftypes.KindNumber}}}
+	for _, tc := range []struct {
+		name     string
+		requires []string
+		wantErr  bool
+	}{
+		{"valid", []string{"replicas=2"}, false},
+		{"placeholder", []string{"replicas"}, false},
+		{"bad type", []string{"replicas=not-a-number"}, true},
+		{"unknown", []string{"missing=2"}, true},
+		{"duplicate", []string{"replicas=1", "replicas=2"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := lintGalleryRecommendations(gallery.Entry{Requires: tc.requires}, vars)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("lintGalleryRecommendations: %v; want error %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestLintGalleryPresetsChecksEveryOfferedBundle(t *testing.T) {
+	entry := gallery.Entry{AvailablePresets: []string{"spark-single-unit", "cos-no-ingress"}}
+	vars := []tfvars.Variable{
+		{Name: "kyuubi_units", Type: &tftypes.Type{Kind: tftypes.KindNumber}},
+		{Name: "zookeeper_units", Type: &tftypes.Type{Kind: tftypes.KindNumber}},
+	}
+	err := lintGalleryPresets(entry, vars)
+	if err == nil || !strings.Contains(err.Error(), "cos-no-ingress") || !strings.Contains(err.Error(), "ingress") {
+		t.Fatalf("expected unknown key in second preset, got %v", err)
+	}
+	entry.AvailablePresets = entry.AvailablePresets[:1]
+	if err := lintGalleryPresets(entry, vars); err != nil {
+		t.Fatalf("valid preset: %v", err)
 	}
 }
 
