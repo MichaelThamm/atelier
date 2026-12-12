@@ -77,6 +77,22 @@ func TestJujuArgs_modelShapePerEntry(t *testing.T) {
 				"--var", "channel=2/stable",
 				"--var", modelNam},
 		},
+		{
+			name: "explicit suggested inputs survive the model pin",
+			e:    gallery.Entry{Name: "cos", Requires: []string{"s3_access_key", "grafana={units=1}", "channel=2/stable"}},
+			want: []string{"atelier", "apply", "cos",
+				"--var", `s3_access_key="$S3_ACCESS_KEY"`,
+				"--var", "grafana={units=1}",
+				"--var", "channel=2/stable",
+				"--var", modelObj},
+		},
+		{
+			name: "explicit value resembling a placeholder stays explicit",
+			e:    gallery.Entry{Name: "cos", Requires: []string{"s3_access_key=<s3_access_key>"}},
+			want: []string{"atelier", "apply", "cos",
+				"--var", "s3_access_key=<s3_access_key>",
+				"--var", modelObj},
+		},
 	}
 
 	for _, c := range cases {
@@ -223,6 +239,21 @@ func TestJujuCommand_indentsEveryLine(t *testing.T) {
 	}
 }
 
+func TestJujuCommand_quotesLiteralInputs(t *testing.T) {
+	e := gallery.Entry{Name: "cos", Requires: []string{`grafana={units=1, channel="latest/stable"}`, "s3_access_key", "other"}}
+	got := jujuCommand(e, "")
+	for _, want := range []string{
+		`--var 'grafana={units=1, channel="latest/stable"}'`,
+		`--var s3_access_key="$S3_ACCESS_KEY"`,
+		`--var 'other=<other>'`,
+		`--var model={uuid=\"$CURRENT_MODEL\"}`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("juju command missing %q\n\n%s", want, got)
+		}
+	}
+}
+
 // A card must show the manifest's own command, so the site never displays a
 // command `atelier gallery list` would not print.
 func TestCard_showsTheGalleryCommand(t *testing.T) {
@@ -237,7 +268,7 @@ func TestCard_showsTheGalleryCommand(t *testing.T) {
 	writeCard(&b, e)
 	got := b.String()
 
-	if want := "atelier apply charmarr --var model=<model> --var vpn_provider=<vpn_provider>"; !strings.Contains(got, want) {
+	if want := e.ApplyCommand(); !strings.Contains(got, want) {
 		t.Errorf("card must carry the gallery's own command %q\n\n%s", want, got)
 	}
 	// The Juju variant is present but collapsed and labelled as such. An

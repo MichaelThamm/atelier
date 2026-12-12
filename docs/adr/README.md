@@ -45,15 +45,15 @@ Format follows the Michael Nygard template, lightly extended.
 | 0036 | [Read-only wrapper discovery (`atelier wrappers`)](0036-wrapper-discovery.md)          | Accepted |
 | 0037 | [Generated GitHub Pages gallery](0037-gallery-pages-site.md)                             | Accepted |
 | 0038 | [Flat top-level CLI surface](0038-flat-cli-surface.md)                                  | Accepted |
-| 0039 | [Composed gallery presets and a required-input coverage lint](0039-composed-gallery-presets.md) | Accepted |
+| 0039 | [Composed gallery presets and a required-input coverage lint](0039-composed-gallery-presets.md) | Superseded by ADR-0070 |
 | 0040 | [Automated gallery refresh on a schedule](0040-automated-gallery-refresh.md)                 | Accepted |
 | 0041 | [An opinionated Juju page on the generated site](0041-juju-opinionated-gallery-page.md)    | Superseded by ADR-0057 |
 | 0042 | [Multiple Juju pins, and modules that own their model](0042-juju-page-pins-and-own-model.md) | Accepted |
 | 0043 | [The Juju page reads the environment, but guesses nothing](0043-juju-page-guesses-nothing.md) | Accepted |
 | 0044 | [`--dir` names the wrapper; an existing wrapper is always the additive case](0044-dir-names-the-wrapper.md) | Accepted |
-| 0045 | [A gallery entry offers presets as well as composing them](0045-gallery-available-presets.md) | Accepted |
+| 0045 | [A gallery entry offers presets as well as composing them](0045-gallery-available-presets.md) | Superseded by ADR-0070 |
 | 0046 | [A gallery card names its required inputs once](0046-gallery-card-states-inputs-once.md) | Accepted |
-| 0047 | [An import takes a gallery entry's module but none of its presets](0047-import-gallery-name.md) | Accepted |
+| 0047 | [An import takes a gallery entry's module but none of its presets](0047-import-gallery-name.md) | Superseded by ADR-0070 |
 | 0048 | [Machine-readable output behind `--json`](0048-machine-readable-output.md) | Accepted |
 | 0049 | [The Juju page reads the model from the environment](0049-juju-page-model-from-environment.md) | Accepted |
 | 0050 | [`atelier apply` converges on the block it finds](0050-tolerant-apply-converges.md) | Accepted |
@@ -76,6 +76,7 @@ Format follows the Michael Nygard template, lightly extended.
 | 0067 | [A live deployment exports as a module wrapper, never flat configuration](0067-no-flat-live-export.md) | Accepted |
 | 0068 | [`--var` replaces object and map values](0068-var-replaces-object-values.md) | Accepted |
 | 0069 | [Dot-path `--var` overrides](0069-var-dot-paths.md) | Accepted |
+| 0070 | [Gallery inputs are explicit](0070-explicit-gallery-inputs.md) | Accepted |
 
 ## Conventions
 

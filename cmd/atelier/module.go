@@ -34,7 +34,7 @@ scaffolds a wrapper there. 'add' does not run terraform init or apply — use
 'atelier apply' for that.
 
 A gallery name (see 'atelier gallery list') may be given instead of a URL; it
-resolves to the module, ref, block name, and preset.
+resolves to the module, ref, and block name.
 
 Options:
   --as NAME              Name the module block (default: derived from the source).
@@ -74,7 +74,7 @@ you confirm the plan at Terraform's prompt; with no terminal it applies with
 -auto-approve.
 
 A gallery name (see 'atelier gallery list') may be given instead of a URL; it
-resolves to the module, ref, block name, and preset.
+resolves to the module, ref, and block name.
 
 Options:
   --as NAME              Select the block to update when the wrapper declares the

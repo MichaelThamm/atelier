@@ -56,9 +56,8 @@
     "module": "https://github.com/canonical/observability-stack",
     "subdir": "terraform/cos",
     "ref": "01a0be5d2c5b882ea7c674a866f3b6b765ce687f",
-    "presets": ["cos-grafana-single-unit"],
     "available_presets": ["cos-single-unit", "cos-no-ingress"],
-    "requires": ["s3_access_key", "s3_secret_key", "s3_endpoint"]
+    "requires": ["grafana={units=1}", "s3_access_key", "s3_secret_key", "s3_endpoint"]
   },
   {
     "name": "cos-lite",
@@ -84,8 +83,7 @@
     "subdir": "terraform/product",
     "ref": "24801f1ffe753f0e3f4d1914ee8f40923bd736d7",
     "block": "github_runner",
-    "presets": ["github-runner-defaults"],
-    "requires": ["model"]
+    "requires": ["model", "github_runner_image_builder={}", "github_runners=[{app_name=\"github-runner\"}]"]
   },
   {
     "name": "gke",
@@ -169,8 +167,7 @@
     "subdir": "terraform/product",
     "ref": "dffae5d4a0483325bb33ae4234c497511372c584",
     "block": "netbox",
-    "presets": ["netbox-defaults"],
-    "requires": ["model_uuid"]
+    "requires": ["model_uuid", "netbox_k8s={}", "s3={}", "oauth_external_idp_integrator={}"]
   },
   {
     "name": "pyroscope-operators",
@@ -187,8 +184,7 @@
     "subdir": "terraform/product",
     "ref": "bd3ae10ea840e0872de37a312dec56f433ac689e",
     "block": "saml_integrator",
-    "presets": ["saml-integrator-defaults"],
-    "requires": ["model_uuid"]
+    "requires": ["model_uuid", "saml_integrator={}", "saml_offer_consumers=[]"]
   },
   {
     "name": "superset",
@@ -214,7 +210,6 @@
     "subdir": "terraform/product",
     "ref": "6cef3da0827d8b1098d7e468db0bf7d0288b75aa",
     "block": "trino",
-    "presets": ["trino-defaults"],
-    "requires": ["logging_config=all", "model_name", "risk=edge"]
+    "requires": ["logging_config=all", "model_name", "risk=edge", "proxy={}"]
   }
 ]

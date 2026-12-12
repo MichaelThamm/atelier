@@ -32,8 +32,7 @@ go install github.com/MichaelThamm/atelier/cmd/atelier@latest
 
 ## Quick start
 
-Start from a bundled gallery entry by name. Atelier expands it to the module,
-its pinned revision, and any preset the entry names:
+Start from a bundled gallery entry by name. Atelier selects the module and its pinned revision without applying a preset automatically. The gallery lists suggested commands with explicit inputs and optional presets you can add with `--var-file`:
 
 ```bash
 atelier gallery list          # every entry, with the command that deploys it

@@ -71,12 +71,8 @@ func fatal(err error) {
 func render(w io.Writer, entries []gallery.Entry) error {
 	var b strings.Builder
 	b.WriteString("# Module gallery\n\n")
-	b.WriteString("Atelier ships a curated quick start for each module below: a pinned revision,\n")
-	b.WriteString("and a preset bundle where the module needs one. Apply an entry by name and\n")
-	b.WriteString("Atelier expands it to the module, ref, and preset — the command below is the\n")
-	b.WriteString("same one `atelier gallery list` prints.\n\n")
-	b.WriteString("Entries that deploy with Juju also offer a collapsed variant that targets the\n")
-	b.WriteString("model you have switched to.\n\n")
+	b.WriteString("Atelier ships a curated quick start for each module below. An entry name selects the module and its pinned revision; it does not apply any presets automatically. Commands show suggested inputs and match `atelier gallery list`. Available presets are optional; add one with `--var-file <name>`.\n\n")
+	b.WriteString("Entries that deploy with Juju also offer a collapsed variant that targets the model you have switched to.\n\n")
 	writeJujuBanner(&b, entries)
 	b.WriteString("<div class=\"grid cards\" markdown>\n\n")
 	for _, e := range entries {
@@ -105,16 +101,13 @@ func writeCard(b *strings.Builder, e gallery.Entry) {
 		meta = append(meta, "`"+e.Subdir+"`")
 	}
 	meta = append(meta, "pinned `"+e.ShortRef()+"`")
-	if len(e.Presets) > 0 {
-		meta = append(meta, "presets "+codeList(e.Presets))
-	}
 	if e.Block != "" {
 		meta = append(meta, "block `"+e.Block+"`")
 	}
 	fmt.Fprintf(b, "    %s\n\n", strings.Join(meta, " · "))
 
 	if len(e.AvailablePresets) > 0 {
-		fmt.Fprintf(b, "    Also available: %s — add one with `--var-file <name>`.\n\n",
+		fmt.Fprintf(b, "    Optional presets: %s — add one with `--var-file <name>`.\n\n",
 			codeList(e.AvailablePresets))
 	}
 

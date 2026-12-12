@@ -17,13 +17,7 @@ covers what the bump deliberately does not do: correcting the entry when the new
 pin invalidated it. Run it on that pull request, or by hand after a check
 failure.
 
-Each entry pins a module to a full commit SHA in `internal/gallery/gallery.json`
-([ADR-0035](../../../docs/adr/0035-bundled-module-gallery.md)), composes zero or
-more presets from `internal/gallery/presets/`, and lists the inputs it leaves to
-the user under `requires`
-([ADR-0039](../../../docs/adr/0039-composed-gallery-presets.md)). A pinned SHA
-freezes the schema, so the checks only fail when you move the pin, or when the
-module's own dependencies change under it.
+Each entry pins a module to a full commit SHA in `internal/gallery/gallery.json`, may offer opt-in presets from `internal/gallery/presets/`, and lists suggested inputs under `requires` ([ADR-0070](../../../docs/adr/0070-explicit-gallery-inputs.md)). A pinned SHA freezes the schema, so the checks only fail when you move the pin, or when the module's own dependencies change under it.
 
 ## Workflow
 
@@ -59,13 +53,6 @@ module's own dependencies change under it.
      internal/gallery/presets/<preset>.tfvars
    ```
 
-5. If the module gained a required input, add it to the entry's `requires` —
-   bare `name` when any plausible value works, `name=value` when the variable's
-   own `validation` rules demand a specific value. If it dropped a required
-   input, remove the stale `requires` entry. `atelier gallery lint` confirms
-   coverage either way.
+5. If the module gained a required input, add it to the entry's `requires` — bare `name` for a user-supplied placeholder, `name=value` for a suggested value. Remove entries for variables the module no longer declares. `atelier gallery lint` confirms coverage either way.
 
-6. Update `ref` — and `block`/`presets` if they changed — in
-   `internal/gallery/gallery.json`, run `atelier gallery lint && just
-   gallery-check`, and commit. Keep one entry per commit so the diff names the
-   module it bumps.
+6. Update `ref` — and `block`/`available_presets` if they changed — in `internal/gallery/gallery.json`, run `just gallery-check` (which includes gallery lint), and commit. Keep one entry per commit so the diff names the module it bumps.

@@ -36,9 +36,7 @@ Concretely:
   round-tripping.
 - Module candidate discovery (purely heuristic; no upstream manifest).
 - A bundled gallery of pinned quick starts (`atelier gallery list`), usable
-  wherever a URL is accepted, with `atelier gallery lint` and
-  `atelier presets lint` gating each entry's required inputs against its module
-  ([ADR-0039](adr/0039-composed-gallery-presets.md)).
+  wherever a URL is accepted, with explicit suggested inputs and gallery checks against each pinned module ([ADR-0070](adr/0070-explicit-gallery-inputs.md)).
 - Presets: named `.tfvars` bundles discovered from an ancestor
   `atelier.presets/` directory (walk-up) and from the module repo's `presets/`,
   applied via `--var-file`, listed with `--list-var-files`, and written with

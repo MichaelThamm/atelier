@@ -344,11 +344,7 @@ Flags:
 - `--source <git-url|name>` — clone a remote module, write an Atelier wrapper,
   and import into it. When omitted, imports into an already-initialised
   directory. A gallery entry name (§6.8) is accepted in place of a URL; it
-  supplies the module and subdirectory, but **not** its pinned revision, and
-  **none** of its presets, because an import must describe a deployment that
-  already exists ([ADR-0047](adr/0047-import-gallery-name.md),
-  [ADR-0055](adr/0055-gallery-import-names-its-revision.md)). A gallery-sourced
-  import therefore requires `--ref`; an explicit `--module` still wins.
+  supplies the module and subdirectory, but **not** its pinned revision or variable values ([ADR-0070](adr/0070-explicit-gallery-inputs.md), [ADR-0055](adr/0055-gallery-import-names-its-revision.md)). A gallery-sourced import therefore requires `--ref`; an explicit `--module` still wins.
 - `--module <path>` — skip the candidate picker and use the given module path.
 - `--ref <ref>` — check out a specific git ref when cloning.
 - `--depth <n>` / `--no-depth` — shallow-clone depth written into the wrapper's
@@ -437,8 +433,7 @@ adding modules:
   wrapper between steps ([ADR-0044](adr/0044-dir-names-the-wrapper.md)).
 - Derives the HCL block name from the candidate directory basename unless
   `--as` is provided.
-- Accepts a gallery entry name (§6.8) in place of a URL: the name expands to the
-  entry's module, ref, block, and preset; an explicit flag still wins.
+- Accepts a gallery entry name (§6.8) in place of a URL: the name expands to the entry's module, ref, and block, not variable values; an explicit flag still wins.
 - Applies any `--var-file` values (a local path, a walk-up `atelier.presets/` bundle, or a name committed to the module repo), then any `--var` overrides, and writes them to the wrapper. A whole-variable flag replaces the value, while a dot-path flag updates one object attribute or map key and preserves its siblings (§6.8). For example, `--var-file no-ingress --var ingress.alertmanager=true` enables Alertmanager without changing the other ingress values.
 - Runs the target-directory preflight (§6.5) before writing anything.
 - Refuses to add a module the wrapper already references at the same ref (§6.7).
@@ -597,21 +592,9 @@ three sources and applies them to the wrapper's module arguments; the wrapper
 shape is always the classic sparse `main.tf` (there is no pass-through mode —
 [ADR-0031](adr/0031-presets-as-tfvars-bundles.md)).
 
-A **preset** is not the same thing as Atelier's **gallery**
-(`atelier gallery list`): the gallery is a curated set of module quick starts,
-and a gallery entry *composes* zero or more presets as its default scenario
-([ADR-0039](adr/0039-composed-gallery-presets.md)).
+A **preset** is not the same thing as Atelier's **gallery** (`atelier gallery list`): the gallery is a curated set of module quick starts. A gallery name does not apply values automatically ([ADR-0070](adr/0070-explicit-gallery-inputs.md)).
 
-An entry separates the presets it composes from the ones it only *offers*.
-`presets` are applied by default; `available_presets` appear in
-`--list-var-files` and the gallery card, and the user opts in
-with `--var-file <name>`. Declaring an offered preset rather than leaving it
-unreferenced is what lets the gallery check bind it against the entry's module,
-so it cannot drift out of sync with a variable the module renames or drops. An
-entry composes only what it needs to deploy: `cos` composes
-`cos-grafana-single-unit`, the smallest change that lets it plan, and offers
-`cos-single-unit` and `cos-no-ingress` as opt-ins. An opt-in resolves by name
-exactly like any other `--var-file`.
+An entry may offer bundled presets in `--list-var-files` and on its gallery card. The user opts in with `--var-file <name>`, resolved like any other named bundle. For example, `cos` offers `cos-single-unit` and `cos-no-ingress`.
 
 - `--var-file <path|name>` seeds values from a Terraform variable file
   (repeatable; repeat the flag for several, in order — later files win over
@@ -621,9 +604,7 @@ exactly like any other `--var-file`.
   `<module>/examples/`, `<repo>/terraform/presets/`,
   `<repo>/terraform/examples/`, `<repo>/presets/`, `<repo>/examples/`), and
   finally a preset bundled with Atelier's gallery
-  ([ADR-0035](adr/0035-bundled-module-gallery.md)). A name that resolves
-  nowhere is skipped with a warning rather than fatal, so a gallery entry's
-  preset can be superseded by a bundle the user supplies.
+  ([ADR-0035](adr/0035-bundled-module-gallery.md)). A name that resolves nowhere is skipped with a warning rather than fatal, unless `--strict` is set.
 - `--list-var-files` prints the available bundles (source-labelled) without
   writing anything. On `atelier add` it needs no other flag; on `import` it
   requires `--source`, since the repo is only searched after a clone. Bundled
@@ -633,22 +614,8 @@ exactly like any other `--var-file`.
   not the presets for `cos`, `trino`, and the rest. `--all` drops the narrowing
   and prints every bundled preset; it is only meaningful with
   `--list-var-files`.
-- `atelier gallery list [--commands]` renders Atelier's bundled gallery: the
-  module, pinned ref, the composed presets (if any), the optional ones, and the
-  command to deploy it. An entry whose module needs deployment-specific inputs (a Juju model UUID,
-  S3 credentials) lists them under `requires`, each either a bare `name` —
-  rendered as `--var name=<name>` — or `name=value`, which renders a working
-  default and gives the gallery check a value that satisfies the variable's type
-  and validation rules. `--commands` prints the non-applying scaffold form, one
-  per entry, which is what `just gallery-check` and CI run; `atelier gallery
-  requires <name>` prints an entry's `requires` list one per line, verbatim. The
-  gallery is the lowest-precedence `--var-file` source, so a local or
-  module-repo bundle of the same name wins.
-- `atelier gallery lint` clones each entry's pinned module, reads its schema, and
-  checks that every required input — a variable with no default — is supplied by
-  one of the entry's *composed* presets or its `requires`. It reports inputs nobody supplies and
-  `requires` the module no longer declares, and exits non-zero on either, so a
-  module that gains a required input fails here rather than at apply time.
+- `atelier gallery list [--commands]` renders Atelier's bundled gallery: the module, pinned ref, offered presets, and suggested command. The command names inputs from `requires` as explicit `--var` flags: a bare `name` renders a placeholder, while `name=value` renders a suggested value. These suggestions are not applied when the user runs a gallery name without the flags. `--commands` prints the non-applying scaffold form used by `just gallery-check` and CI; `atelier gallery requires <name>` prints `requires` one per line, verbatim. The gallery is the lowest-precedence `--var-file` source, so a local or module-repo bundle of the same name wins.
+- `atelier gallery lint` clones each entry's pinned module, reads its schema, and checks that its `requires` covers every required input. It reports missing required inputs, `requires` names the module no longer declares, and binding errors in each offered preset. The gallery check scaffolds and runs `terraform validate` using representative inputs; it does not guarantee a successful plan or apply.
 - `just gallery-bump` resolves every entry's module with `git ls-remote` and rewrites only
   `ref`, patching the manifest source so a run's diff is exactly the SHA lines. The
   `gallery-schedule` workflow runs it fortnightly (and on demand), validates the result with the
@@ -682,22 +649,7 @@ exactly like any other `--var-file`.
   creates its own model, with no input that targets an existing one, gets a card
   that says so instead of a variant
   ([ADR-0042](adr/0042-juju-page-pins-and-own-model.md)).
-- A gallery entry's **name** may be given to `atelier add` / `atelier
-  apply` / `atelier import --source` in place of a URL. It expands to the entry's
-  module, ref, block, and composed presets; an explicit `--ref`, `--module`,
-  `--as`, or `--var-file` still wins,
-  and a URL or local path is never treated as a name. A gallery-sourced
-  `add`/`apply` names the module and revision it resolved to on stderr; an
-  explicit `--ref` overrides the entry's pin and is called out, together with the
-  entry's composed presets having been validated against that pin
-  ([ADR-0039](adr/0039-composed-gallery-presets.md)). A bare name that matches
-  nothing is an error naming `atelier gallery list`. `atelier import` differs in
-  two ways: it takes the module and subdirectory but **not** the entry's ref — a
-  gallery-sourced import must name the revision it deployed with `--ref`
-  ([ADR-0055](adr/0055-gallery-import-names-its-revision.md)) — and it takes
-  **none** of the composed presets, because it must describe a deployment that
-  already exists ([ADR-0047](adr/0047-import-gallery-name.md)); the skipped
-  presets are named on stderr.
+- A gallery entry's **name** may be given to `atelier add` / `atelier apply` / `atelier import --source` in place of a URL. It expands to the entry's module, ref, and block, not its suggested variable values; explicit flags still win ([ADR-0070](adr/0070-explicit-gallery-inputs.md)). A URL or local path is never treated as a name. A gallery-sourced `add`/`apply` names the resolved module and revision on stderr and calls out an explicit `--ref` overriding the pin. A bare name that matches nothing is an error naming `atelier gallery list`. For `import`, a gallery name supplies the module and subdirectory but **not** the entry's ref: the user must name the deployed revision with `--ref` ([ADR-0055](adr/0055-gallery-import-names-its-revision.md)).
 - `--var <K=V>` sets a module input directly (repeatable) on `add`, `apply`, and `import`. Both whole-variable replacement and dot-path updates are supported together in v1 ([ADR-0068](adr/0068-var-replaces-object-values.md), [ADR-0069](adr/0069-var-dot-paths.md)). `--var` is applied after every `--var-file`; later files still win over earlier files, and their behavior is otherwise unchanged.
   - `--var name=value` replaces the variable's whole value, including an object or map. Omitted map keys are dropped; omitted object attributes take their declared defaults where applicable. Structured values use HCL expressions.
   - `--var name.path=value` updates the named leaf of an object or map, preserving siblings. Each literal path segment names an object attribute or map key; segments may contain slashes or digits. The leaf is converted using its declared type. A missing or null intermediate object or map is created, using a declared non-null optional default when Terraform would apply one. List, set, tuple, scalar, and dynamically typed (`any`) intermediates cannot be traversed. Empty map keys and keys containing a literal dot or `=` cannot be expressed as path segments; use a whole-variable flag with an HCL object or map instead.
@@ -710,8 +662,7 @@ exactly like any other `--var-file`.
   cty view loses `optional()` metadata); Terraform catches nested-shape errors.
 - A `--var-file` that resolves to nothing at all — not a path, and no such bundle
   in an ancestor `atelier.presets/`, the module repository, or the gallery — is
-  skipped with a warning, because a gallery entry's preset may be superseded by
-  one the user supplies. `--strict` makes it fatal: a bundle that contributed
+  skipped with a warning. `--strict` makes it fatal: a bundle that contributed
   nothing yields a wrapper that looks complete and is missing every value it
   held, which is the one failure a reader cannot detect.
 - `atelier presets lint --module <dir> <file.tfvars>…` checks a bundle against a

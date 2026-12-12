@@ -79,9 +79,7 @@ jobs:
       # pins and opens no PR.
       - name: Validate the bumped gallery
         if: steps.bump.outputs.changed == 'true'
-        run: |
-          just gallery-lint
-          just gallery-check
+        run: just gallery-check
 
       - name: Open or refresh the bump PR
         if: steps.bump.outputs.changed == 'true'
@@ -107,7 +105,7 @@ jobs:
 
             ## Tests
 
-            `just gallery-lint` and `just gallery-check` run in the bump job; the `Module gallery` CI job re-validates the bumped pins.
+            `just gallery-check` runs lint and validation in the bump job; the `Module gallery` CI job re-validates the bumped pins.
 
             ## Notes
 

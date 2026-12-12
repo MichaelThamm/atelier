@@ -38,37 +38,13 @@ func TestResolveModuleSource_galleryName(t *testing.T) {
 	}
 }
 
-func TestResolveModuleSource_composesPresets(t *testing.T) {
-	// An entry composes all of its presets, in order (later wins), ahead of any
-	// user-supplied bundle.
+func TestResolveModuleSource_doesNotApplyRecommendations(t *testing.T) {
 	opts := moduleOpts{Source: "cos"}
 	if err := resolveModuleSource(&opts); err != nil {
-		t.Fatalf("resolveModuleSource: %v", err)
-	}
-	if len(opts.VarFiles) != 1 || opts.VarFiles[0] != "cos-grafana-single-unit" {
-		t.Errorf("VarFiles = %v, want [cos-grafana-single-unit]", opts.VarFiles)
-	}
-}
-
-// An entry's composed presets are named on stderr, since nothing in the command
-// or the wrapper says which values the entry chose for the user.
-func TestResolveModuleSource_namesComposedPresets(t *testing.T) {
-	r, w, err := os.Pipe()
-	if err != nil {
 		t.Fatal(err)
 	}
-	old := os.Stderr
-	os.Stderr = w
-	opts := moduleOpts{Source: "cos"}
-	resolveErr := resolveModuleSource(&opts)
-	w.Close()
-	os.Stderr = old
-	got, _ := io.ReadAll(r)
-	if resolveErr != nil {
-		t.Fatalf("resolveModuleSource: %v", resolveErr)
-	}
-	if !strings.Contains(string(got), "cos-grafana-single-unit") {
-		t.Errorf("stderr = %q, want the composed preset named", got)
+	if len(opts.VarFiles) != 0 || len(opts.Vars) != 0 {
+		t.Errorf("gallery supplied values: files %v, vars %v", opts.VarFiles, opts.Vars)
 	}
 }
 
@@ -106,8 +82,7 @@ func TestResolveModuleSource_flagsWin(t *testing.T) {
 	if opts.Ref != "deadbeef" {
 		t.Errorf("an explicit --ref must win over the entry: %q", opts.Ref)
 	}
-	// The entry's presets are layered first so the user's bundle still wins.
-	want := []string{"cos-grafana-single-unit", "mine"}
+	want := []string{"mine"}
 	if len(opts.VarFiles) != len(want) {
 		t.Fatalf("VarFiles = %v, want %v", opts.VarFiles, want)
 	}
@@ -172,8 +147,7 @@ func TestResolveModuleSource_reportsResolvedSource(t *testing.T) {
 	}
 }
 
-// An explicit --ref overrides the entry's pin, and the composed presets were
-// validated against that pin, so the override is called out for review.
+// An explicit --ref overrides the entry's pin and is called out.
 func TestResolveModuleSource_reportsRefOverride(t *testing.T) {
 	entry, ok := gallery.Find("cos")
 	if !ok {
@@ -193,7 +167,7 @@ func TestResolveModuleSource_reportsRefOverride(t *testing.T) {
 	if resolveErr != nil {
 		t.Fatalf("resolveModuleSource: %v", resolveErr)
 	}
-	for _, want := range []string{"track/2", entry.ShortRef(), "cos-grafana-single-unit"} {
+	for _, want := range []string{"track/2", entry.ShortRef()} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("stderr = %q, want it to mention %q", got, want)
 		}
@@ -241,9 +215,7 @@ func TestResolveImportSource_expandsEntry(t *testing.T) {
 	}
 }
 
-// An import must describe a deployment that already exists, so the entry's
-// composed presets — which describe what a good new one looks like — are not
-// applied. An entry that composes some (`cos`) is the case that matters.
+// Import keeps only the var-files the user supplied.
 func TestResolveImportSource_composesNoPresets(t *testing.T) {
 	opts := moduleOpts{Source: "cos", VarFiles: []string{"mine"}}
 	if err := resolveImportSource(&opts); err != nil {
@@ -254,34 +226,17 @@ func TestResolveImportSource_composesNoPresets(t *testing.T) {
 	}
 }
 
-// The skipped presets are named, since nothing else says the entry had any.
-func TestResolveImportSource_namesSkippedPresets(t *testing.T) {
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := os.Stderr
-	os.Stderr = w
-	opts := moduleOpts{Source: "cos"}
-	resolveErr := resolveImportSource(&opts)
-	w.Close()
-	os.Stderr = old
-	got, _ := io.ReadAll(r)
-	if resolveErr != nil {
-		t.Fatalf("resolveImportSource: %v", resolveErr)
-	}
-	if !strings.Contains(string(got), "cos-grafana-single-unit") {
-		t.Errorf("stderr = %q, want the skipped preset named", got)
-	}
-}
-
 func TestResolveImportSource_flagsWin(t *testing.T) {
 	opts := moduleOpts{Source: "cos-lite", Ref: "track/3.0"}
-	if err := resolveImportSource(&opts); err != nil {
+	stderr, err := captureStderr(t, func() error { return resolveImportSource(&opts) })
+	if err != nil {
 		t.Fatalf("resolveImportSource: %v", err)
 	}
 	if opts.Ref != "track/3.0" {
 		t.Errorf("an explicit --ref must win over the entry's pin: %q", opts.Ref)
+	}
+	if !strings.Contains(stderr, "track/3.0") || strings.Contains(stderr, "overrides the entry's pin") {
+		t.Errorf("import should show its ref without implying a pin override: %q", stderr)
 	}
 }
 

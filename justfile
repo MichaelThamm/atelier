@@ -98,18 +98,18 @@ gallery-bump *ARGS:
 gallery-candidates *ARGS:
     go run ./tools/gallerycandidates {{ARGS}}
 
-# Lint the bundled module gallery: check that every entry covers the required inputs its pinned
-# module declares. This is the drift guard — `terraform validate` does not fail on a module call
-# that omits a required argument, so `gallery-check` alone cannot catch a module gaining one.
+# Check required-input coverage and lint each offered preset against the pinned module.
+# Terraform validate alone does not catch a missing required argument.
 gallery-lint: build-bin
     "{{atelier_bin}}" gallery lint
 
-# Validate the bundled module gallery: run each entry's scaffold command and validate the wrapper (ADR-0039).
+# Lint the gallery, then scaffold and validate each entry.
 gallery-check: build-bin
     #!/usr/bin/env bash
     set -euo pipefail
     atelier="{{atelier_bin}}"
-    presets="{{justfile_directory()}}/internal/gallery/presets"
+    # This checks required inputs and independently lints every offered preset.
+    "$atelier" gallery lint
     scan="$("$atelier" gallery list --commands)"
     # The site's Juju variant pins an entry's model even where the manifest
     # requires none (ADR-0041, ADR-0057). `gallery lint` checks the manifest's
@@ -128,24 +128,15 @@ gallery-check: build-bin
       set +e
       ( set -e
         cd "$scratch"
-        # Publish the gallery's presets as a walk-up atelier.presets/ so the
-        # entry's --var-file resolves the way it does for a user who copied it,
-        # then run the entry's own scaffold command with the binary under test,
-        # stdin closed so the TUI never starts. `read -a` splits the generated
-        # line on whitespace without globbing or evaluating shell syntax.
-        mkdir -p atelier.presets
-        cp "$presets"/*.tfvars atelier.presets/
+        # Scaffold with stdin closed so the TUI never starts. Entry names are
+        # manifest identifiers, and generated scaffold commands contain no values.
         # `add` scaffolds a directory of its own — named after the entry, or its
         # block — so pin the target to keep the paths below fixed.
         read -r -a add_args <<< "${line#atelier } --dir wrapper"
         # Entries whose module declares deployment-specific inputs without a
-        # default (a Juju model UUID, S3 credentials) cannot validate against
-        # the presets alone. Supply a value for exactly those, read from the
-        # entry's own `requires` list: a `name=value` entry carries a value that
-        # satisfies the variable's type and validation rules, and a bare name
-        # gets a placeholder. The presets stay free of fake values, and a real
-        # user supplies the real ones. `presets lint` already checked the
-        # presets' keys.
+        # default (a Juju model UUID, S3 credentials) need placeholders for
+        # validation. Explicit recommendations come from the entry's requires;
+        # bare names get CI-only placeholders.
         #
         # A placeholder has to satisfy the module's own validation, which is
         # stricter than its type: a channel must read `<track>/<risk>`, and a
@@ -177,7 +168,7 @@ gallery-check: build-bin
             *) vars+=(--var "$pin_var=00000000-0000-0000-0000-000000000000") ;;
           esac
         done <<< "$pins"
-        echo "==> atelier ${add_args[*]} ${vars[*]}"
+        echo "==> checking $name"
         "$atelier" "${add_args[@]}" "${vars[@]}" < /dev/null
         # Validate the wrapper `add` wrote. Validating the scratch directory
         # instead reports success on an empty configuration, so a broken entry

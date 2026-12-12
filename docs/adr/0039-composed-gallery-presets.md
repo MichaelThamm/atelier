@@ -2,11 +2,7 @@
 
 ## Status
 
-Accepted — supersedes [ADR-0035](0035-bundled-module-gallery.md). The embedded
-manifest, CLI-as-human-interface, and `requires`-is-metadata decisions stand;
-what changes is the preset model and how coverage is enforced. Amended by
-[ADR-0045](0045-gallery-available-presets.md), which splits an entry's composed
-presets from the ones it only offers.
+Superseded by [ADR-0070](0070-explicit-gallery-inputs.md). This ADR superseded [ADR-0035](0035-bundled-module-gallery.md) and was amended by [ADR-0045](0045-gallery-available-presets.md).
 
 ## Context
 
